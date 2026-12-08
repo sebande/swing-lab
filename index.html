@@ -612,26 +612,88 @@ function avgFeat(frames,t,aspect,addr){
   const fs=near.map(f=>coachFeat(pts(f.lm,aspect),addr)),o={};for(const k in fs[0])o[k]=fs.reduce((s,f)=>s+f[k],0)/fs.length;return o}
 
 // What a coach checks, in order of importance. lo/hi = text when you're below/above the pro.
+// Torso length (shoulders to hips) is about 20 inches on most adults, so torso units become rough inches.
+const inch=v=>{const n=Math.max(1,Math.round(Math.abs(v)*20));return n+(n===1?' inch':' inches')};
+const lean=v=>Math.abs(v)<2?'straight up and down':v<0?`leaning ${Math.round(-v)} degrees away from the target`:`leaning ${Math.round(v)} degrees toward the target`;
+// What a coach checks. For each miss: what happened (with your numbers), why it matters, swing thoughts (pictures and feels), and drills.
 const CHECKS=[
- {id:'hipImp',ev:'impact',f:'hip_shift',floor:.12,label:'lower body at impact',fmt:v=>v.toFixed(2)+' T',
-  lo:{say:"your lower body didn't get to your lead side by impact",cue:["Start down by bumping your lead hip toward the target before your arms go. Feel your belt buckle beat your hands to the ball.","From the top, let your lead knee and hip move first, then turn. The arms just come along for the ride."]},
-  hi:{say:'your hips slid past the ball instead of turning',cue:["Bump, then turn. Once the lead hip gets over the lead foot, rotate it open behind you.","Feel your lead hip post up and spin back, not keep sliding toward the target."]}},
+ {id:'hipImp',ev:'impact',f:'hip_shift',floor:.12,label:'weight shift into impact',fmt:v=>(v*20).toFixed(0)+' in',weight:true,
+  lo:{brief:'your weight hung back on your trail foot',
+   what:(m,r,p)=>`At impact your hips had moved ${m>0?'only '+inch(m):inch(m)+' the wrong way'} toward the target. ${p} gets them about ${inch(r)} forward. Your weight is still on your back foot when the club arrives.`,
+   why:'That makes the low point of your swing land behind the ball, so you catch it fat or thin.',
+   thoughts:["Think of skipping a stone. You step toward the target before your arm ever comes through. Shift onto your front foot first, then let the arms sling through.",
+     "Picture a pitcher stepping toward home plate. Lower body goes first, the arm comes last. Start your downswing with a little bump of your front hip toward the target.",
+     "Feel like you're closing a car door with your front hip. That hip bump is the first move down, before the hands do anything.",
+     "Get your belt buckle over your front foot before the club gets back to the ball. Front pocket leads, hands follow."],
+   drills:["Step-through drill. Hit easy half shots, and right after impact walk your back foot forward past your front foot, like you're walking after the ball. You can't do it if your weight's stuck back.",
+     "Towel drill. Lay a towel about four inches behind the ball. Hit half shots without touching it. The only way is to get your weight forward and hit down on the ball.",
+     "Pump drill. Swing to the top, then bump your front hip toward the target while the hands drop to waist high. Do that twice, then hit it. You'll feel the weight go before the arms.",
+     "Back heel drill. At impact your back heel should already be peeling off the ground. Hit ten balls thinking about nothing but that heel."]},
+  hi:{brief:'your hips slid past the ball instead of turning',
+   what:(m,r,p)=>`Your hips slid about ${inch(m)} toward the target. ${p} stops at about ${inch(r)}, then turns.`,
+   why:'Sliding leaves the club behind you, and you push it or flip at it.',
+   thoughts:["Bump, then turn. Once your front hip gets over your front foot, spin it back behind you like a revolving door.","Feel your front leg straighten into a post and let the hips rotate around it."],
+   drills:["Wall drill. Set up with your front hip a few inches from a wall. Coming down, touch the wall with that hip, then turn away from it. Never push into it."]}},
  {id:'spineImp',ev:'impact',f:'spine_tilt_deg',floor:5,label:'upper body at impact',fmt:v=>v.toFixed(0)+'°',
-  lo:{say:'you hung back too far at impact',cue:["Get more pressure onto your lead foot. At impact it should feel like most of your weight is forward.","Finish with your belt buckle facing the target and your trail toe up on its tip."]},
-  hi:{say:'your upper body got ahead of the ball at impact',cue:["Keep your head behind the ball and let your trail shoulder work down and under, like {pro} does.","Feel like you're hitting it from behind the ball. Your chest stays back while your hips go forward."]}},
- {id:'headTop',ev:'top',f:'head_shift',floor:.15,label:'head at the top',fmt:v=>v.toFixed(2)+' T',
-  lo:{say:'your head drifted off the ball going back',cue:["Turn around a centered head. Your nose stays roughly over the ball while your chest turns away.","Feel your trail hip turn behind you, not slide. That keeps your head from drifting."]},
-  hi:{say:'your head moved toward the target at the top, a reverse pivot',cue:["Let your weight load into your trail side as you turn back. Your head can drift a touch away from the target, never toward it.","Feel your chest over your trail thigh at the top."]}},
- {id:'swayTop',ev:'top',f:'hip_shift',floor:.12,label:'hips going back',fmt:v=>v.toFixed(2)+' T',
-  lo:{say:'your hips swayed away from the target on the backswing',cue:["Turn, don't slide. Feel pressure on the inside of your trail foot and your trail hip turning back behind you.","Imagine a wall just outside your trail hip and turn without bumping it."]},
-  hi:{say:'your hips drifted toward the target on the way back',cue:["Let the trail hip turn back and load. Stay centered over the ball.","Feel your weight move into your trail heel as you turn."]}},
+  lo:{brief:'you hung back and fell away from the ball',
+   what:(m,r,p)=>`At impact your spine was ${lean(m)}. ${p} is ${lean(r)}. You're leaning back too far, so your weight never gets through.`,
+   why:'Hanging back flips the club and makes you hit thin or high and weak.',
+   thoughts:["Finish like a statue. Belt buckle facing the target, back toe on its tip, everything stacked over your front foot.","Feel your chest chase the ball down the target line after impact."],
+   drills:["Hold-your-finish drill. Hold every finish for three seconds, balanced on your front foot. If you wobble back, your weight stayed back."]},
+  hi:{brief:'your upper body got ahead of the ball',
+   what:(m,r,p)=>`At impact your spine was ${lean(m)}. ${p} is ${lean(r)}. Your chest and head lunged out in front of the ball.`,
+   why:"When the top half races ahead, you come in steep and pull it or hit it fat. Weight forward doesn't mean head forward.",
+   thoughts:["Think of drawing a bow. The hips push forward toward the target while your chest and head stay back behind the ball. Hips forward, head back.",
+     "Feel your back shoulder go down and under, not out toward the ball, like a Ferris wheel tilted away from the target.",
+     "Keep your eyes on the back of the ball until well after it's gone. Your head is the last thing to come up."],
+   drills:["Head-behind drill. Stick a club in the ground just in front of your head, on the target side, at address. Hit half shots without your head passing it.",
+     "Stop-at-impact drill. Make slow swings and freeze at impact. Check that your back shoulder is lower than your front, and your head is behind your belt buckle."]}},
+ {id:'headTop',ev:'top',f:'head_shift',floor:.15,label:'head at the top',fmt:v=>(v*20).toFixed(0)+' in',
+  lo:{brief:'your head drifted off the ball going back',
+   what:(m,r,p)=>`At the top your head drifted about ${inch(m)} away from the target. ${p}'s moves about ${inch(r)}.`,
+   why:"Every inch your head drifts back is an inch you have to get back down, and that's where the fat shots come from.",
+   thoughts:["Turn inside a barrel. Hips and shoulders rotate, but you never bump the sides.","Imagine a rod through the top of your head into the ground. Turn around it."],
+   drills:["Shadow drill. With a lamp or the sun behind you, watch your head's shadow on the ground. Make swings and keep it on one spot."]},
+  hi:{brief:'your head moved toward the target at the top, a reverse pivot',
+   what:(m,r,p)=>`At the top your head had moved about ${inch(m)} toward the target. ${p}'s goes the other way. That's a reverse pivot.`,
+   why:"Your weight ends up on the front foot at the top, then falls back through impact, the opposite of what you want.",
+   thoughts:["Load into your back hip pocket going back, like you're sitting into it.","Feel your chest over your back thigh at the top."],
+   drills:["Lift-the-front-foot drill. At the top you should be able to lift your front foot for a second without falling over. Make ten practice swings that way."]}},
+ {id:'swayTop',ev:'top',f:'hip_shift',floor:.12,label:'hips going back',fmt:v=>(v*20).toFixed(0)+' in',
+  lo:{brief:'your hips swayed away from the target on the backswing',
+   what:(m,r,p)=>`On the backswing your hips slid about ${inch(m)} away from the target. ${p} turns with almost no slide.`,
+   why:"If you sway back, you have to sway forward to get there, and the timing never works.",
+   thoughts:["Turn your back pocket behind you. Don't slide it sideways.","Feel the pressure on the inside of your back foot, like you're standing on the inside edge of an ice skate."],
+   drills:["Ball-under-the-foot drill. Put a golf ball under the outside of your back foot. It stops you from rolling onto the outside and swaying."]},
+  hi:{brief:'your hips drifted toward the target on the way back',
+   what:(m,r,p)=>`Going back, your hips drifted about ${inch(m)} toward the target.`,
+   why:"That leaves nothing to shift forward on the way down.",
+   thoughts:["Let the back hip turn behind you and load up."],drills:["Lift-the-front-foot drill. At the top you should be able to lift your front foot without falling over."]}},
  {id:'handsTop',ev:'top',f:'hands_height',floor:.2,label:'length of backswing',fmt:v=>v.toFixed(2)+' T',
-  lo:{say:'your backswing is shorter than the reference',cue:["Finish your turn. Let your lead shoulder get under your chin before you start down.","Keep turning until your back faces the target. The hands will get higher on their own."]},
-  hi:{say:"you're swinging past where the reference stops",cue:["Stop when your shoulders stop turning. Don't let the arms keep lifting.","Feel a three-quarter swing. {pro} looks long, but it's all turn, not arms."]}},
+  lo:{brief:'your backswing came up short',
+   what:(m,r,p)=>`At the top your hands were about ${Math.round(100*m/r)} percent as high as ${p}'s. Your turn stopped early.`,
+   why:"A short turn makes you hit with the arms instead of the body.",
+   thoughts:["Wind the spring. Turn your back to the target before you start down.","Let your front shoulder get all the way under your chin."],
+   drills:["Pause-at-the-top drill. Swing to the top, pause one second to check your back faces the target, then swing through."]},
+  hi:{brief:"you're swinging past where you should stop",
+   what:(m,r,p)=>`At the top your hands went about ${Math.round(100*m/r-100)} percent higher than ${p}'s. The arms kept lifting after the body stopped turning.`,
+   why:"Overswinging costs you control and timing.",
+   thoughts:["Stop when your shoulders stop. Picture a three-quarter swing; it'll feel short but look full."],
+   drills:["Feet-together drill. Hit balls with your feet touching. Overswing and you'll fall over, so it teaches you to stop at the top."]}},
  {id:'armImp',ev:'impact',f:'lead_arm_deg',floor:10,label:'lead arm through impact',fmt:v=>v.toFixed(0)+'°',
-  lo:{say:'your lead arm broke down through impact',cue:["Extend through the ball. Feel like you're reaching toward the target with both arms after impact.","Keep turning your chest through. When the body stops, the arms fold."]},hi:null},
+  lo:{brief:'your lead arm broke down through impact',
+   what:(m,r,p)=>`At impact your lead arm was bent to about ${Math.round(m)} degrees. ${p} is closer to ${Math.round(r)}.`,
+   why:"A bent lead arm adds loft and costs you strike, usually because the body stopped turning.",
+   thoughts:["Extend through like you're shaking hands with the target after impact.","Picture your arms as a rope with a weight on the end. Let it stretch out through the ball."],
+   drills:["Two-tee drill. Put a second tee a foot in front of the ball on the target line. Brush both tees, which forces you to extend."]},hi:null},
+ {id:'hipFinish',ev:'finish',f:'hip_shift',floor:.15,label:'weight at the finish',fmt:v=>(v*20).toFixed(0)+' in',weight:true,
+  lo:{brief:'you finished with your weight back',
+   what:(m,r,p)=>`At the finish your hips were only about ${inch(m)} forward of where they started. ${p} finishes about ${inch(r)} forward, stacked on the front leg.`,
+   why:"Where you finish tells me where your weight was at impact. Finishing back means hitting from the back foot.",
+   thoughts:["Finish like a statue. Belt buckle at the target, back toe on its tip, all your weight on your front foot.","Feel like you walk into the finish. Your back knee should end up kissing your front knee."],
+   drills:["Hold-your-finish drill. Hold every finish for three seconds. If you can't balance on your front foot, your weight stayed back.","Step-through drill. Right after impact, walk your back foot forward past your front foot."]},hi:null},
 ];
-const NICE={hipImp:'Great move to your lead side, right where {pro} gets to.',spineImp:'Nice, you stayed behind the ball at impact.',headTop:'Head stayed nicely centered going back.',swayTop:'Good, you turned back without swaying.',handsTop:'Backswing length is right where it should be.',armImp:'Lead arm stayed long through the ball.'};
+const NICE={hipImp:'Good move to your front side.',spineImp:'Nice, you stayed behind the ball at impact.',headTop:'Head stayed nice and centered going back.',swayTop:'Good, you turned back without swaying.',handsTop:'Backswing length looks right.',armImp:'Lead arm stayed long through the ball.',hipFinish:'Good, you finished on your front side.'};
 
 $('#coachReset').onclick=()=>{coachMem={n:0,focus:null,last:{}};store.set('coach',coachMem);$('#coachSay').textContent="Fresh start. Hit one and I'll take a look.";$('#coachFocus').hidden=true;$('#coachTbl').hidden=true;$('#coachMatch').hidden=true};
 const pick=a=>a[Math.floor(Math.random()*a.length)];
@@ -651,31 +713,38 @@ function coachSwing(c){
   for(const k of CHECKS){const i=EV.indexOf(k.ev),mine=at[k.ev]?.[k.f];if(mine==null||isNaN(mine))continue;
     const m=REF.at_events[k.f].mean[i],sd=REF.at_events[k.f].std[i],tol=Math.max(k.floor,1.5*sd),d=mine-m,dir=d<0?'lo':'hi',sev=Math.abs(d)/tol;
     const t=k[dir];res.push({...k,mine,ref:m,sev:t?sev:Math.min(sev,.99),dir,text:t})}
-  const faults=res.filter(r=>r.sev>1).sort((a,b)=>b.sev-a.sev);
+  // weight-shift faults come first when close, since getting forward fixes contact
+  const pri=r=>r.sev*(r.weight&&r.dir==='lo'?1.4:1);
+  const faults=res.filter(r=>r.sev>1).sort((a,b)=>pri(b)-pri(a));
   // tempo against the pro's ratio
   const rr=REF.tempo?.ratio_mean,tempoOff=rr?c.m.ratio-rr:0;
   const match=Math.round(100*(1-res.reduce((s,r)=>s+Math.min(r.sev,3),0)/(3*res.length||1)));
   const mem=coachMem,prev=mem.last||{},out=[];
   const pro=REF.player.split(' ').at(-1).toLowerCase().replace(/^\w/,x=>x.toUpperCase());
+  mem.cues=mem.cues||{};
+  // Next cue for a fault: alternate swing thoughts and drills, never the same one twice in a row.
+  const nextCue=r=>{const t=r.text,seq=[];const n=Math.max(t.thoughts.length,t.drills.length);for(let i=0;i<n;i++){if(t.thoughts[i])seq.push('Swing thought: '+t.thoughts[i]);if(t.drills[i])seq.push('Try this. '+t.drills[i])}
+    const k=`${r.id}.${r.dir}`,i=mem.cues[k]||0;mem.cues[k]=i+1;return seq[i%seq.length]};
+  const what=r=>r.text.what(r.mine,r.ref,pro);
   const focus=mem.focus&&res.find(r=>r.id===mem.focus.id);if(mem.focus&&!focus)mem.focus=null;
   if(focus){
-    if(focus.sev<=1){out.push(pick(['Now there it is.','Atta boy.','Well, look at that.','That\'s the one, kid.'])+` You fixed your ${focus.label}. `+pick([`That's a lot more like ${pro}.`,`${pro} would tip a cap to that one.`,`Took you long enough. Keep it.`]));mem.focus=null}
-    else if(mem.focus.dir&&focus.dir!==mem.focus.dir)out.push(`Whoa, easy. You overcooked it. Now ${focus.text.say}. Give me about half that feel.`);
-    else if(focus.sev<mem.focus.sev*.75)out.push(pick(['Better.','Getting there.','Closer.'])+` The ${focus.label} is coming around. ${pick(focus.text.cue)}`);
-    else{out.push(pick(['Nope. Same thing.','Hmm. Not yet.','Still there, kid.'])+` ${cap(focus.text.say)}. ${focus.text.cue.find(x=>x!==mem.focus.cue)||focus.text.cue[0]}`);mem.focus.cue=focus.text.cue.find(x=>x!==mem.focus.cue)||mem.focus.cue;}
+    if(focus.sev<=1){out.push(pick(['Now there it is.','Atta boy.','Well, look at that.',"That's the one, kid."])+` Your ${focus.label} matched ${pro}. Whatever you just felt, that's it. Remember it.`);mem.focus=null}
+    else if(mem.focus.dir&&focus.dir!==mem.focus.dir)out.push(`Whoa, easy, you overcooked it. ${what(focus)} Give me about half of that feel.`);
+    else if(focus.sev<mem.focus.sev*.75)out.push(pick(['Better.','Getting there.','Closer.'])+` ${what(focus)} Keep that and add this. ${nextCue(focus)}`);
+    else out.push(pick(['Nope, same thing.','Hmm. Not yet.','Still there, kid.'])+` ${what(focus)} Let's try it another way. ${nextCue(focus)}`);
     // what slipped while working on it
     const slipped=faults.filter(f=>f.id!==focus.id&&!(prev[f.id]>1)).slice(0,1);
-    for(const f of slipped)out.push(pick(['But now','And while you were fixing that,','Trouble is, now'])+` ${f.text.say}. Fix one thing, break another. Happens to everybody.`);
+    for(const f of slipped)out.push(pick(['But now','And while you were fixing that,','Trouble is, now'])+` ${f.text.brief}. Fix one thing, break another. Happens to everybody.`);
   }
   if(!mem.focus){
     const nxt=faults[0];
     if(!nxt){if(!focus)out.push(pick([`Now that's a golf swing. Top and impact, right where ${pro} puts it.`,`Hmm. Can't find much wrong with that one. Do it again before you think about it.`,`Pure. That one's got ${pro} written all over it.`]))
              else out.push(`Everything else looks good. Now go hit fifty more just like it.`)}
     else{if(!focus){const g=res.filter(r=>r.sev<=.6).sort((a,b)=>a.sev-b.sev)[0];if(g)out.push(NICE[g.id])}
-      if(!focus||nxt.id!==focus.id)out.push((focus?pick(['Alright, next thing.','Now, the next thing.']):pick(['Alright, listen here.','Okay, one thing.','Seen this a thousand times.','Here\'s what I see.']))+` ${cap(nxt.text.say)}. ${nxt.text.cue[0]}`);
-      mem.focus={id:nxt.id,sev:nxt.sev,dir:nxt.dir,cue:nxt.text.cue[0]}}
+      if(!focus||nxt.id!==focus.id)out.push((focus?pick(['Alright, next thing.','Now, the next thing.']):pick(['Alright, listen here.','Okay, one thing.','Seen this a thousand times.',"Here's what I see."]))+` ${what(nxt)} ${nxt.text.why} ${nextCue(nxt)}`);
+      mem.focus={id:nxt.id,sev:nxt.sev,dir:nxt.dir}}
   }else{const f=res.find(r=>r.id===mem.focus.id);mem.focus={...mem.focus,sev:f.sev,dir:f.dir}}
-  if(rr&&Math.abs(tempoOff)>.5&&out.length<3)out.push(tempoOff<0?`And slow down at the top, you're in a hurry. ${pro}'s about ${rr.toFixed(1)} to 1. You were ${c.m.ratio.toFixed(1)}.`:`Tempo's a bit slow coming down: ${c.m.ratio.toFixed(1)} to 1 against ${pro}'s ${rr.toFixed(1)}. Let it go from the top.`);
+  if(rr&&Math.abs(tempoOff)>.5&&out.length<2)out.push(tempoOff<0?`And slow down at the top, you're in a hurry. ${pro}'s about ${rr.toFixed(1)} to 1. You were ${c.m.ratio.toFixed(1)}.`:`Tempo's a bit slow coming down: ${c.m.ratio.toFixed(1)} to 1 against ${pro}'s ${rr.toFixed(1)}. Let it go from the top.`);
   mem.n++;mem.last=Object.fromEntries(res.map(r=>[r.id,r.sev]));store.set('coach',mem);
   // panel
   $('#coachMatch').hidden=false;$('#coachMatch').textContent=`${match}% match`;
