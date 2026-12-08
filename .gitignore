@@ -1,0 +1,7 @@
+
+# ML working files (large or personal; never commit)
+ml/.venv/
+ml/data/
+ml/external/
+ml/models/
+__pycache__/

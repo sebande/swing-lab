@@ -1,0 +1,23 @@
+# Swing Lab ML
+
+Offline tools that turn pro swing clips into pose data and, later, train the swing-position model.
+See `docs/training-toolkit.md` for the overall plan.
+
+## Setup (Apple silicon Mac)
+
+```
+brew install uv ffmpeg
+cd ml
+uv venv --python 3.12 .venv && source .venv/bin/activate
+uv pip install -r requirements.txt
+```
+
+GolfDB (annotations + 160x160 clips) goes in `ml/external/golfdb/` and is not committed.
+`ml/data/`, `ml/models/` and `ml/.venv/` are git-ignored too.
+
+## Scripts
+
+- `extract_poses.py`: runs MediaPipe Pose Landmarker (heavy) on GolfDB clips for the players you name and
+  saves one `.npz` per swing in `data/poses/` with 33 image and world landmarks per frame, a detection mask,
+  and GolfDB's 8 event frames. Left-handed players are mirrored so every reference looks right-handed.
+  Skeleton preview videos go in `data/poses/preview/`.
