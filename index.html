@@ -133,7 +133,7 @@ tbody tr{cursor:pointer}
     <p class="pos" id="posTxt" hidden></p>
     <details class="el"><summary>Pro video next to your swing</summary>
       <p class="note">The pro's own GolfDB clips stay on your computer (they can't be put on the website). Add them once from <code>ml/external/golfdb/data/videos_160</code> and this browser keeps them. <span id="proNeed"></span></p>
-      <div class="bar"><label class="filebtn">Add pro clips<input id="proIn" type="file" accept="video/mp4,video/*" multiple></label><select id="proSel" aria-label="Pro clip" hidden></select></div>
+      <div class="bar"><button id="proAdd" class="primary" type="button">Add pro clips</button><input id="proIn" type="file" accept=".mp4,video/mp4,video/*" multiple style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0"><select id="proSel" aria-label="Pro clip" hidden></select></div>
     </details>
   </section>
 </div>
@@ -713,6 +713,7 @@ async function refreshProClips(){
 async function useProClip(meta){
   try{const blob=await idbDo('readonly',s=>s.get(meta.file));if(!blob)return;if(pv.src)URL.revokeObjectURL(pv.src);pv.src=URL.createObjectURL(blob);proClip=meta;store.set('proClip',meta.file);
     pv.onloadeddata=()=>{if(cur)drawRep()}}catch(e){status('Could not open that pro clip: '+e.message)}}
+$('#proAdd').onclick=()=>$('#proIn').click();
 $('#proSel').onchange=e=>{const m=(REF?.clips||[]).find(c=>c.file===e.target.value);if(m)useProClip(m)};
 $('#proIn').onchange=async e=>{const files=[...e.target.files];e.target.value='';let n=0;
   const known=new Set(Object.values(LIB).flatMap(r=>(r.clips||[]).map(c=>c.file)));
