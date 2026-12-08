@@ -72,6 +72,15 @@ tbody tr{cursor:pointer}
 .el summary{cursor:pointer;color:var(--mute);font-size:14px;margin-top:6px}
 .coach .say{font-size:clamp(19px,2.2vw,26px);line-height:1.35;margin:10px 0;font-weight:500}
 .match{font-family:"Barlow Condensed";font-size:28px;font-weight:700;padding:0 6px}
+.fbar{display:none}
+body.focus{overflow:hidden}
+body.focus #repStage{position:fixed;inset:0;z-index:50;border-radius:0;aspect-ratio:auto!important;background:#000;display:block}
+body.focus #repStage canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+body.focus .fbar{display:flex;position:absolute;left:0;right:0;gap:8px;justify-content:center;align-items:center;padding:10px max(10px,env(safe-area-inset-left));z-index:2;flex-wrap:wrap}
+body.focus #focusTop{top:0;justify-content:space-between;color:#fff;font-weight:600;font-family:"Barlow Condensed";font-size:22px;text-shadow:0 1px 6px #000;padding-top:max(10px,env(safe-area-inset-top))}
+body.focus .fbar.bottom{bottom:0;padding-bottom:max(12px,env(safe-area-inset-bottom))}
+body.focus .fbar button{background:rgba(20,30,24,.82);color:#fff;border-color:rgba(255,255,255,.25);min-width:56px}
+body.focus .fbar button[aria-pressed=true]{background:#fff;color:#000}
 .pos{margin:8px 0 0;font-size:16px}.pos b{font-family:"Barlow Condensed";font-size:20px}
 .mk.minor{font-size:0}.mk.minor::after{height:8px;opacity:.7}
 .v-good{color:var(--good);font-weight:600}.v-bad{color:var(--bad);font-weight:600}.v-ok{color:var(--ok);font-weight:600}
@@ -113,8 +122,10 @@ tbody tr{cursor:pointer}
     <div id="dbgBox" hidden><canvas id="spark" style="width:100%;height:70px;display:block;margin-top:8px;border:1px solid var(--line);border-radius:8px"></canvas><div class="note" id="dbgTxt"></div><p class="note">Red line: hand height over the last 4 seconds (grey line is shoulder height; up is higher). A swing should show a clear rise and drop.</p></div>
   </section>
 
-  <section class="card" aria-label="Replay">
-    <div class="stage"><canvas id="rep"></canvas>
+  <section class="card" aria-label="Replay" id="repCard">
+    <div class="stage" id="repStage"><canvas id="rep"></canvas>
+      <div class="fbar" id="focusTop"><span id="focusPos"></span><button id="focusExit" aria-label="Exit full screen">✕</button></div>
+      <div class="fbar bottom" id="focusBar"><button id="fPrev" aria-label="Previous position">◀ Pos</button><button id="fPlay">Pause</button><button id="fNext" aria-label="Next position">Pos ▶</button><button id="fSpd" aria-label="Speed">½×</button><button id="fGhost">Ghost</button></div>
       <div class="empty" id="repEmpty"><div><b>Replay shows here</b>After each swing it loops in slow motion.</div></div>
     </div>
     <div class="tl" id="tl"><input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Replay position"></div>
@@ -129,6 +140,7 @@ tbody tr{cursor:pointer}
       <button id="stopBtn" title="Pause for a moment at each of the 8 swing positions">Stop at positions</button>
       <button id="ghostBtn" title="Draw the pro's average body position over your replay">Pro ghost</button>
       <button id="proBtn" title="Show the pro next to your replay, synced to your swing">Pro side by side</button>
+      <button id="focusBtn" class="primary" title="Just your swing and the pro, filling the screen (F key)">Full screen compare</button>
     </div>
     <p class="pos" id="posTxt" hidden></p>
     <details class="el"><summary>Pro video next to your swing</summary>
@@ -574,8 +586,15 @@ function loadClip(c){
   hold=null;sizeRep();marks();showReport(c);renderHist();posTxt(null);
 }
 // Canvas holds your frame, plus a square pro panel on the right when side by side is on.
-const proOn=()=>!!(S.proSide&&REF?.skeleton);
-function sizeRep(){if(!cur)return;const f0=cur.frames[0].c,W=f0.width*2,H=f0.height*2;rep.width=W+(proOn()?H:0);rep.height=H;rep.parentElement.style.aspectRatio=`${rep.width}/${rep.height}`;drawRep()}
+const proOn=()=>!!((S.proSide||focus)&&REF?.skeleton);
+let focus=false;
+// In full screen on a tall (portrait) screen the pro goes under your swing; otherwise side by side.
+const stacked=()=>focus&&innerHeight>innerWidth*1.1;
+function repLayout(){const f0=cur.frames[0].c,W=f0.width*2,H=f0.height*2;
+  if(!proOn())return{W,H,cw:W,ch:H,pro:null};
+  if(stacked()){const s=Math.min(W,Math.round(H*1.6));return{W,H,cw:W,ch:H+s,pro:{x:(W-s)/2,y:H,s}}}
+  return{W,H,cw:W+H,ch:H,pro:{x:W,y:0,s:H}}}
+function sizeRep(){if(!cur)return;const L=repLayout();rep.width=L.cw;rep.height=L.ch;if(!focus)rep.parentElement.style.aspectRatio=`${rep.width}/${rep.height}`;drawRep()}
 function marks(){
   const c=cur;if(!c)return;const d=dur(),pos=posFor(c),mk=(cls,t,l,title)=>`<span class="mk ${cls}" title="${title||l}" style="left:${(t-c.frames[0].t)/d*100}%">${l}</span>`;
   $('#tl').querySelectorAll('.mk').forEach(e=>e.remove());
@@ -586,7 +605,8 @@ function marks(){
 const dur=()=>cur.frames.at(-1).t-cur.frames[0].t||1;
 function frameAt(t){const fr=cur.frames;let lo=0,hi=fr.length-1;while(lo<hi){const m=(lo+hi+1)>>1;if(fr[m].t<=t)lo=m;else hi=m-1}return lo}
 function drawRep(){
-  if(!cur)return;const fr=cur.frames,t=fr[0].t+ph,i=frameAt(t),f=fr[i],H=rep.height,W=rep.width-(proOn()?H:0);
+  if(!cur)return;const fr=cur.frames,t=fr[0].t+ph,i=frameAt(t),f=fr[i],LY=repLayout(),H=LY.H,W=LY.W;
+  if(LY.ch>H){rctx.fillStyle='#000';rctx.fillRect(0,H,rep.width,LY.ch-H)}
   rctx.drawImage(f.c,0,0,W,H);
   const A=nearest(fr,cur.take-120);
   if(A.lm){rctx.save();rctx.setLineDash([8,8]);rctx.strokeStyle='rgba(255,255,255,.75)';rctx.lineWidth=2;
@@ -597,7 +617,7 @@ function drawRep(){
   const pos=posFor(cur);
   if(pos){const u=phaseAt(t,pos);
     if(S.ghost)drawGhostOn(rctx,u,A,W,H);
-    if(proOn())drawProPanel(rctx,u,t,pos,W,H)}
+    if(LY.pro)drawProPanel(rctx,u,t,pos,LY.pro)}
   $('#scrub').value=Math.round(ph/dur()*1000);
 }
 let hold=null;  // pause at a swing position: {until, i}
@@ -629,6 +649,23 @@ function jumpPos(d){if(!cur)return;const pos=posFor(cur);if(!pos){status('Pick a
 $('#prevPos').onclick=()=>jumpPos(-1);$('#nextPos').onclick=()=>jumpPos(1);
 $('#ghostBtn').onclick=()=>{S.ghost=!S.ghost;saveS();syncUI();drawRep()};
 $('#proBtn').onclick=()=>{S.proSide=!S.proSide;saveS();syncUI();sizeRep()};
+function setFocus(on){
+  if(on&&!cur){status('Make a swing first, then open the full screen compare.');return}
+  focus=on;document.body.classList.toggle('focus',on);
+  if(on){document.documentElement.requestFullscreen?.().catch(()=>{})}
+  else if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
+  sizeRep();syncFocus()}
+function syncFocus(){$('#fPlay').textContent=playing?'Pause':'Play';$('#fSpd').textContent={1:'1×',.5:'½×',.25:'¼×',.1:'⅒×'}[spd]||spd+'×';$('#fGhost').setAttribute('aria-pressed',!!S.ghost)}
+$('#focusBtn').onclick=()=>setFocus(true);$('#focusExit').onclick=()=>setFocus(false);
+document.addEventListener('fullscreenchange',()=>{if(!document.fullscreenElement&&focus)setFocus(false)});
+document.addEventListener('keydown',e=>{if(e.target.closest('input,select'))return;if(e.key==='Escape'&&focus)setFocus(false);else if(e.key==='f'||e.key==='F')setFocus(!focus)});
+addEventListener('resize',()=>{if(focus)sizeRep()});
+$('#fPlay').onclick=()=>{$('#playBtn').click();syncFocus()};
+$('#fPrev').onclick=()=>{jumpPos(-1);syncFocus()};$('#fNext').onclick=()=>{jumpPos(1);syncFocus()};
+$('#fSpd').onclick=()=>{const L=[1,.5,.25,.1],n=L[(L.indexOf(spd)+1)%L.length];$$('[data-spd]').find(b=>+b.dataset.spd===n)?.click();syncFocus()};
+$('#fGhost').onclick=()=>{$('#ghostBtn').click();syncFocus()};
+// in full screen, tap the picture to play or pause
+$('#rep').addEventListener('click',()=>{if(focus){$('#playBtn').click();syncFocus()}});
 $('#stopBtn').onclick=()=>{S.stopPos=!S.stopPos;saveS();syncUI();hold=null};
 document.addEventListener('keydown',e=>{if(e.target.closest('input,select,button')&&e.key===' ')return;if(e.key==='ArrowLeft')(e.shiftKey?jumpPos(-1):step(-1));else if(e.key==='ArrowRight')(e.shiftKey?jumpPos(1):step(1));else if(e.key===' '){e.preventDefault();$('#playBtn').click()}});
 
@@ -677,28 +714,28 @@ function drawGhost(c,g,ox,oy,T,color,alpha){
 function drawGhostOn(c,u,A,W,H){
   if(!A?.lm)return;const lm=A.lm,hx=(lm[23].x+lm[24].x)/2*W,hy=(lm[23].y+lm[24].y)/2*H,sx=(lm[11].x+lm[12].x)/2*W,sy=(lm[11].y+lm[12].y)/2*H;
   drawGhost(c,proPose(u),hx,hy,Math.hypot(sx-hx,sy-hy),'#ff5fd2',.55)}
-const pv=document.createElement('video');pv.muted=true;pv.playsInline=true;pv.preload='auto';let proClip=null;
-pv.onseeked=()=>{if(cur&&!playing)drawRep()};
-function drawProPanel(c,u,t,pos,W,H){
-  c.save();c.fillStyle='#07110c';c.fillRect(W,0,H,H);c.beginPath();c.rect(W,0,H,H);c.clip();
-  if(proClip&&pv.readyState>=2){
+// The pro clip is decoded into single frames once, so each moment of your swing maps to an exact pro frame
+// (seeking a playing video on every frame lags and drifts).
+let proClip=null,proFrames=null,proJob=0;
+function drawProPanel(c,u,t,pos,R){
+  const{x,y,s}=R;c.save();c.fillStyle='#07110c';c.fillRect(x,y,s,s);c.beginPath();c.rect(x,y,s,s);c.clip();
+  if(proClip&&proFrames?.length){
     const e=proClip.events,fps=proClip.fps;let f;
     if(t<pos[0])f=e[0]-(pos[0]-t)/1000*fps;else if(t>pos[7])f=e[7]+(t-pos[7])/1000*fps;else{const i=Math.min(6,Math.floor(u));f=e[i]+(u-i)*(e[i+1]-e[i])}
-    const want=Math.max(0,Math.min(pv.duration-.01,(f+.5)/fps));
-    if(!pv.seeking&&Math.abs(pv.currentTime-want)>.4/fps)pv.currentTime=want;
+    const img=proFrames[Math.max(0,Math.min(proFrames.length-1,Math.round(f)))];
     // the clip shows the pro as filmed; flip it so they swing the same way you do
-    const raw=proClip.mirrored?'L':'R',flip=raw!==S.hand;
-    if(flip){c.translate(W+H,0);c.scale(-1,1);c.drawImage(pv,0,0,H,H)}else c.drawImage(pv,W,0,H,H);
-  }else drawGhost(c,proPose(u),W+H/2,H*.56,H*.2,'#ff5fd2',.95);
+    const raw=proClip.mirrored?'L':'R';
+    if(raw!==S.hand){c.translate(x+s,y);c.scale(-1,1);c.drawImage(img,0,0,s,s)}else c.drawImage(img,x,y,s,s);
+  }else drawGhost(c,proPose(u),x+s/2,y+s*.56,s*.2,'#ff5fd2',.95);
   c.restore();
-  c.save();c.fillStyle='rgba(255,255,255,.25)';c.fillRect(W,0,2,H);c.restore()}
+  if(y===0){c.save();c.fillStyle='rgba(255,255,255,.25)';c.fillRect(x,0,2,s);c.restore()}}
 function posTxt(i){
-  const el=$('#posTxt');if(i==null||!cur||!REF){el.hidden=true;return}
+  const el=$('#posTxt');if(i==null||!cur||!REF){el.hidden=true;$('#focusPos').textContent='';return}
   const pos=posFor(cur);if(!pos){el.hidden=true;return}
   const fr=cur.frames,A=nearest(fr,cur.take-120);if(!A.lm){el.hidden=true;return}
   const me=avgFeat(fr,pos[i],cur.aspect,pts(A.lm,cur.aspect)),r=k=>REF.at_events[k].mean[i],pro=nice(REF.player).split(' ').at(-1);
   const hip=v=>Math.abs(v)<.05?'over the address spot':`${inch(v)} ${v>0?'toward the target':'away from the target'}`;
-  el.hidden=false;
+  el.hidden=false;$('#focusPos').textContent=`${i+1}/8 · ${POS_NAME[i]}`;
   el.innerHTML=`<b>${i+1}/8 · ${POS_NAME[i]}</b><br>Hips: you ${hip(me.hip_shift)}, ${pro} ${hip(r('hip_shift'))}. Spine: you ${lean(me.spine_tilt_deg)}, ${pro} ${lean(r('spine_tilt_deg'))}.`}
 // Pro clips: kept in this browser (IndexedDB), never uploaded.
 const idb=()=>new Promise((ok,no)=>{const q=indexedDB.open('swinglab',1);q.onupgradeneeded=()=>q.result.createObjectStore('clips');q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)});
@@ -709,10 +746,20 @@ async function refreshProClips(){
   const mine=list.filter(c=>have.includes(c.file));
   need.textContent=REF?(list.length?`${nice(REF.player)} clips: ${list.map(c=>c.file).join(', ')}.`:'This reference has no clip list yet. Rebuild it with ml/build_reference.py.'):'';
   sel.hidden=!mine.length;sel.innerHTML=mine.map(c=>`<option value="${c.file}">${c.file}${c.slow_motion?' (slow-mo)':''}</option>`).join('');
-  const keep=mine.find(c=>c.file===store.get('proClip',''))||mine[0];if(keep){sel.value=keep.file;await useProClip(keep)}else{proClip=null;pv.removeAttribute('src')}}
+  const keep=mine.find(c=>c.file===store.get('proClip',''))||mine[0];if(keep){sel.value=keep.file;if(proClip?.file!==keep.file||!proFrames)await useProClip(keep)}else{proClip=null;proFrames=null}}
 async function useProClip(meta){
-  try{const blob=await idbDo('readonly',s=>s.get(meta.file));if(!blob)return;if(pv.src)URL.revokeObjectURL(pv.src);pv.src=URL.createObjectURL(blob);proClip=meta;store.set('proClip',meta.file);
-    pv.onloadeddata=()=>{if(cur)drawRep()}}catch(e){status('Could not open that pro clip: '+e.message)}}
+  const job=++proJob;
+  try{const blob=await idbDo('readonly',x=>x.get(meta.file));if(!blob)return;
+    const v=document.createElement('video');v.muted=true;v.playsInline=true;v.preload='auto';v.src=URL.createObjectURL(blob);
+    await new Promise((ok,no)=>{v.onloadeddata=ok;v.onerror=()=>no(new Error('this browser cannot play it'))});
+    const n=Math.max(1,Math.round(v.duration*meta.fps)),out=[];
+    for(let i=0;i<n;i++){if(job!==proJob)return;
+      v.currentTime=Math.min(v.duration-.001,(i+.5)/meta.fps);await new Promise(ok=>{v.onseeked=ok});
+      const cv=document.createElement('canvas');cv.width=v.videoWidth;cv.height=v.videoHeight;cv.getContext('2d').drawImage(v,0,0);out.push(cv);
+      if(i%20===0)status(`Preparing pro clip ${meta.file}: ${Math.round(100*i/n)}%`)}
+    URL.revokeObjectURL(v.src);if(job!==proJob)return;
+    proClip=meta;proFrames=out;store.set('proClip',meta.file);status(`Pro clip ${meta.file} ready (${n} frames).`);if(cur)drawRep()
+  }catch(e){status('Could not open that pro clip: '+e.message)}}
 $('#proAdd').onclick=()=>$('#proIn').click();
 $('#proSel').onchange=e=>{const m=(REF?.clips||[]).find(c=>c.file===e.target.value);if(m)useProClip(m)};
 $('#proIn').onchange=async e=>{const files=[...e.target.files];e.target.value='';let n=0;
