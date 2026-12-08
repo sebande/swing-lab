@@ -21,3 +21,6 @@ GolfDB (annotations + 160x160 clips) goes in `ml/external/golfdb/` and is not co
   saves one `.npz` per swing in `data/poses/` with 33 image and world landmarks per frame, a detection mask,
   and GolfDB's 8 event frames. Left-handed players are mirrored so every reference looks right-handed.
   Skeleton preview videos go in `data/poses/preview/`.
+- `build_reference.py`: turns one player's pose files into a reference swing at `data/reference/<player>_<view>.json`:
+  10 body angles and offsets at each of the 8 swing positions (mean and spread across swings), a time-normalized
+  curve per phase for DTW comparison, and tempo (backswing : downswing ratio).
