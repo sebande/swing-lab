@@ -189,16 +189,25 @@ function voiceScore(v){const n=v.name;let s=0;
   if(/\b(Evan|Nathan|Tom|Aaron|Alex|Daniel|Arthur|Oliver|Gordon|Lee|Reed|Eddy|Rocko|Ralph|Guy|Christopher|Eric|Davis|Andrew|Brian|Roger|Steffan|Jason|Tony|Grandpa|Fred)\b/.test(n))s+=8;
   if(/grandpa/i.test(n))s+=12;if(/^en(-|_)US/i.test(v.lang))s+=4;if(/(Bad News|Bells|Boing|Bubbles|Cellos|Good News|Jester|Organ|Superstar|Trinoids|Whisper|Wobble|Zarvox|Albert|Bahh)/.test(n))s-=200;return s}
 const engVoices=()=>speechSynthesis.getVoices().filter(v=>/^en/i.test(v.lang)).sort((a,b)=>voiceScore(b)-voiceScore(a));
-function pickVoice(){const v=engVoices();return v.find(x=>x.name===S.voiceName)||v[0]||null}
+function pickVoice(){const v=engVoices().filter(x=>!(S.badVoices||[]).includes(x.name)||x.name===S.voiceName);return v.find(x=>x.name===S.voiceName)||v[0]||null}
 function fillVoices(){const sel=$('#voiceSel');if(!sel)return;const v=engVoices();const cur=pickVoice();
   sel.innerHTML=v.map(x=>`<option${cur&&x.name===cur.name?' selected':''}>${x.name}</option>`).join('')||'<option>Default voice</option>'}
 try{speechSynthesis.onvoiceschanged=fillVoices}catch{}
-function say(t,coach){try{speechSynthesis.cancel();
+function say(t,coach,retry){try{speechSynthesis.cancel();speechSynthesis.resume();
   // short pieces with small gaps read more like someone talking than one long run-on line
   const parts=coach?t.split(/(?<=[.!?])\s+/):[t];
-  for(const part of parts){const u=new SpeechSynthesisUtterance(part);
-    if(coach){const v=pickVoice();if(v)u.voice=v;const old=v&&/grandpa|fred|ralph/i.test(v.name);u.pitch=old?1:(S.voicePitch??.72);u.rate=old?.95:(S.voiceRate??.88)}
-    speechSynthesis.speak(u)}}catch{}}
+  const v=coach&&!retry?pickVoice():null;let started=false,failed=false;
+  // Safety net: some voices (often new Premium ones in Chrome) never make a sound. If nothing starts
+  // within 2.5 s, or the voice errors, mark it bad and say it again with the browser's default voice.
+  const fail=()=>{if(started||failed||retry||!v)return;failed=true;speechSynthesis.cancel();
+    S.badVoices=[...new Set([...(S.badVoices||[]),v.name])];if(S.voiceName===v.name)delete S.voiceName;saveS();fillVoices();
+    status(`The voice "${v.name}" didn't play here, so I switched to a working one. Quitting and reopening the browser can bring it back.`);
+    say(t,coach,true)};
+  parts.forEach((part,i)=>{const u=new SpeechSynthesisUtterance(part);
+    if(coach){if(v)u.voice=v;const old=v&&/grandpa|fred|ralph/i.test(v.name);u.pitch=old?1:(S.voicePitch??.72);u.rate=old?.95:(S.voiceRate??.88)}
+    if(i===0){u.onstart=()=>{started=true};u.onerror=e=>{if(!/interrupted|canceled/.test(e.error))fail()}}
+    speechSynthesis.speak(u)});
+  if(v)setTimeout(fail,2500)}catch{}}
 
 /* ---------- model ---------- */
 let lmk=null,loading=null;
@@ -553,7 +562,7 @@ if(/^https?:$/.test(location.protocol))fetch('references/index.json').then(r=>r.
   fillRefSel();if(!REF){const k=Object.keys(SITE).find(k=>k.startsWith('FRED COUPLES'))||Object.keys(SITE)[0];if(k)selectRef(k)}
 }).catch(()=>{});
 $('#refIn').onchange=async e=>{const f=e.target.files[0];if(!f)return;e.target.value='';try{setRef(JSON.parse(await f.text()),'loaded')}catch{status('Could not read that reference file.')}};
-fillVoices();$('#voiceSel').onchange=e=>{S.voiceName=e.target.value;saveS();say(pick(["Alright, kid. Let's see what you've got.","Been teaching this game forty years. Show me a swing."]),true)};
+fillVoices();$('#voiceSel').onchange=e=>{S.voiceName=e.target.value;S.badVoices=(S.badVoices||[]).filter(n=>n!==S.voiceName);saveS();say(pick(["Alright, kid. Let's see what you've got.","Been teaching this game forty years. Show me a swing."]),true)};
 $('#coachVoice').onclick=()=>{S.coach=!S.coach;saveS();syncUI();if(S.coach)say("Alright, kid. I'm watching. Hit one.",true)};
 
 // Same features as build_reference.py, from image landmarks (x scaled by aspect so angles are true).
