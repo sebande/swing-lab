@@ -127,7 +127,7 @@ tbody tr{cursor:pointer}
 <section class="card coach" style="margin-top:14px" aria-label="Coach">
   <div class="bar" style="justify-content:space-between">
     <div class="bar"><h2 style="margin:0">Coach</h2><select id="refSel" aria-label="Golfer to swing like"><option value="">Pick a golfer…</option></select><span class="note" id="coachRef">no reference loaded</span></div>
-    <div class="bar"><span class="match" id="coachMatch" hidden></span><button id="coachVoice">Coach voice</button><label class="filebtn">Load reference<input id="refIn" type="file" accept=".json,application/json"></label><button id="coachReset">New session</button></div>
+    <div class="bar"><span class="match" id="coachMatch" hidden></span><button id="coachVoice">Coach voice</button><select id="voiceSel" aria-label="Coach voice" style="max-width:220px"></select><label class="filebtn">Load reference<input id="refIn" type="file" accept=".json,application/json"></label><button id="coachReset">New session</button></div>
   </div>
   <p class="say" id="coachSay">Make a swing and I'll compare it to the reference, give you one thing to work on, and tell you on the next swing whether you fixed it.</p>
   <div class="bar" id="coachFocus" hidden><span class="note">Working on:</span><b id="coachFocusTxt"></b></div>
@@ -183,10 +183,22 @@ $('#dbgBtn').onclick=()=>{S.debug=!S.debug;saveS();syncUI()};
 $('#mirBtn').onclick=()=>{S.mirror=!S.mirror;saveS();syncUI()};
 $('#spkBtn').onclick=()=>{S.speak=!S.speak;saveS();syncUI();if(S.speak)say('Tempo will be spoken after each swing')};
 $('#fsBtn').onclick=()=>{const el=document.documentElement;(document.fullscreenElement?document.exitFullscreen():el.requestFullscreen?.())?.catch?.(()=>status('Fullscreen is not allowed here.'))};
-function pickVoice(){const v=speechSynthesis.getVoices().filter(x=>/^en(-|_)US/i.test(x.lang));
-  const pref=['Evan (Enhanced)','Aaron','Nathan','Tom (Enhanced)','Alex','Google US English','Microsoft Guy','Microsoft Christopher','Daniel'];
-  for(const n of pref){const f=v.find(x=>x.name.includes(n));if(f)return f}return v[0]||null}
-function say(t,coach){try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);if(coach){const v=pickVoice();if(v)u.voice=v;u.rate=1.0;u.pitch=.95}speechSynthesis.speak(u)}catch{}}
+// Coach voice: best installed English voice, pitched down and slowed so it sounds like an old range pro.
+function voiceScore(v){const n=v.name;let s=0;
+  if(/premium/i.test(n))s+=60;if(/enhanced|siri/i.test(n))s+=45;if(/natural|neural|online/i.test(n))s+=50;if(/google/i.test(n))s+=10;
+  if(/\b(Evan|Nathan|Tom|Aaron|Alex|Daniel|Arthur|Oliver|Gordon|Lee|Reed|Eddy|Rocko|Ralph|Guy|Christopher|Eric|Davis|Andrew|Brian|Roger|Steffan|Jason|Tony|Grandpa|Fred)\b/.test(n))s+=8;
+  if(/grandpa/i.test(n))s+=12;if(/^en(-|_)US/i.test(v.lang))s+=4;if(/(Bad News|Bells|Boing|Bubbles|Cellos|Good News|Jester|Organ|Superstar|Trinoids|Whisper|Wobble|Zarvox|Albert|Bahh)/.test(n))s-=200;return s}
+const engVoices=()=>speechSynthesis.getVoices().filter(v=>/^en/i.test(v.lang)).sort((a,b)=>voiceScore(b)-voiceScore(a));
+function pickVoice(){const v=engVoices();return v.find(x=>x.name===S.voiceName)||v[0]||null}
+function fillVoices(){const sel=$('#voiceSel');if(!sel)return;const v=engVoices();const cur=pickVoice();
+  sel.innerHTML=v.map(x=>`<option${cur&&x.name===cur.name?' selected':''}>${x.name}</option>`).join('')||'<option>Default voice</option>'}
+try{speechSynthesis.onvoiceschanged=fillVoices}catch{}
+function say(t,coach){try{speechSynthesis.cancel();
+  // short pieces with small gaps read more like someone talking than one long run-on line
+  const parts=coach?t.split(/(?<=[.!?])\s+/):[t];
+  for(const part of parts){const u=new SpeechSynthesisUtterance(part);
+    if(coach){const v=pickVoice();if(v)u.voice=v;const old=v&&/grandpa|fred|ralph/i.test(v.name);u.pitch=old?1:(S.voicePitch??.72);u.rate=old?.95:(S.voiceRate??.88)}
+    speechSynthesis.speak(u)}}catch{}}
 
 /* ---------- model ---------- */
 let lmk=null,loading=null;
@@ -541,7 +553,8 @@ if(/^https?:$/.test(location.protocol))fetch('references/index.json').then(r=>r.
   fillRefSel();if(!REF){const k=Object.keys(SITE).find(k=>k.startsWith('FRED COUPLES'))||Object.keys(SITE)[0];if(k)selectRef(k)}
 }).catch(()=>{});
 $('#refIn').onchange=async e=>{const f=e.target.files[0];if(!f)return;e.target.value='';try{setRef(JSON.parse(await f.text()),'loaded')}catch{status('Could not read that reference file.')}};
-$('#coachVoice').onclick=()=>{S.coach=!S.coach;saveS();syncUI();if(S.coach)say("Alright, I'm with you. Hit one and I'll tell you what I see.",true)};
+fillVoices();$('#voiceSel').onchange=e=>{S.voiceName=e.target.value;saveS();say(pick(["Alright, kid. Let's see what you've got.","Been teaching this game forty years. Show me a swing."]),true)};
+$('#coachVoice').onclick=()=>{S.coach=!S.coach;saveS();syncUI();if(S.coach)say("Alright, kid. I'm watching. Hit one.",true)};
 
 // Same features as build_reference.py, from image landmarks (x scaled by aspect so angles are true).
 const SWAP=[[11,12],[13,14],[15,16],[23,24],[25,26],[27,28]];
@@ -591,7 +604,7 @@ function coachSwing(c){
   const show=t=>{$('#coachSay').textContent=t;return t};
   if(!REF)return show('Load a reference to get coaching. Run ml/build_reference.py, then press Load reference and pick the .json it saved.')&&'';
   if(c.view!=='face'||!REF.view.startsWith('face'))return show(`This reference is ${REF.view}. Switch the camera to Face-on and set it up square to your chest so the comparison is fair.`);
-  const fr=c.frames,aspect=c.aspect,A=nearest(fr,c.take-120);if(!A.lm)return show("I couldn't see you clearly at address. Make sure your whole body is in frame.");
+  const fr=c.frames,aspect=c.aspect,A=nearest(fr,c.take-120);if(!A.lm)return show("Can't see you at address, kid. Back up so I get you head to toe.");
   const addr=pts(A.lm,aspect);
   const after=fr.filter(f=>f.lm&&f.t>c.imp&&f.t<=c.imp+900);
   const finT=after.length?after.reduce((a,b)=>hands(b.lm).y<hands(a.lm).y?b:a).t:c.imp+600;
@@ -609,23 +622,23 @@ function coachSwing(c){
   const pro=REF.player.split(' ').at(-1).toLowerCase().replace(/^\w/,x=>x.toUpperCase());
   const focus=mem.focus&&res.find(r=>r.id===mem.focus.id);if(mem.focus&&!focus)mem.focus=null;
   if(focus){
-    if(focus.sev<=1){out.push(pick(['There it is!','That\'s it!','Yes, that\'s the one.'])+` You fixed your ${focus.label}. That's much closer to ${pro}.`);mem.focus=null}
-    else if(mem.focus.dir&&focus.dir!==mem.focus.dir)out.push(`You overdid it. Now ${focus.text.say}. Split the difference: about half of that feel.`);
-    else if(focus.sev<mem.focus.sev*.75)out.push(`Better on the ${focus.label}, we're moving the right way. ${pick(focus.text.cue)}`);
-    else out.push(`Still seeing it: ${focus.text.say}. ${focus.text.cue.find(x=>x!==mem.focus.cue)||focus.text.cue[0]}`);
+    if(focus.sev<=1){out.push(pick(['Now there it is.','Atta boy.','Well, look at that.','That\'s the one, kid.'])+` You fixed your ${focus.label}. `+pick([`That's a lot more like ${pro}.`,`${pro} would tip a cap to that one.`,`Took you long enough. Keep it.`]));mem.focus=null}
+    else if(mem.focus.dir&&focus.dir!==mem.focus.dir)out.push(`Whoa, easy. You overcooked it. Now ${focus.text.say}. Give me about half that feel.`);
+    else if(focus.sev<mem.focus.sev*.75)out.push(pick(['Better.','Getting there.','Closer.'])+` The ${focus.label} is coming around. ${pick(focus.text.cue)}`);
+    else{out.push(pick(['Nope. Same thing.','Hmm. Not yet.','Still there, kid.'])+` ${cap(focus.text.say)}. ${focus.text.cue.find(x=>x!==mem.focus.cue)||focus.text.cue[0]}`);mem.focus.cue=focus.text.cue.find(x=>x!==mem.focus.cue)||mem.focus.cue;}
     // what slipped while working on it
     const slipped=faults.filter(f=>f.id!==focus.id&&!(prev[f.id]>1)).slice(0,1);
-    for(const f of slipped)out.push(`Watch out though, while you worked on that, ${f.text.say}.`);
+    for(const f of slipped)out.push(pick(['But now','And while you were fixing that,','Trouble is, now'])+` ${f.text.say}. Fix one thing, break another. Happens to everybody.`);
   }
   if(!mem.focus){
     const nxt=faults[0];
-    if(!nxt){if(!focus)out.push(pick([`That's a good-looking swing. Your top and impact positions are right in line with ${pro}.`,`Lovely. Nothing jumps out against ${pro}. Do that again.`]))
-             else out.push(`Everything else checks out. Groove that one.`)}
+    if(!nxt){if(!focus)out.push(pick([`Now that's a golf swing. Top and impact, right where ${pro} puts it.`,`Hmm. Can't find much wrong with that one. Do it again before you think about it.`,`Pure. That one's got ${pro} written all over it.`]))
+             else out.push(`Everything else looks good. Now go hit fifty more just like it.`)}
     else{if(!focus){const g=res.filter(r=>r.sev<=.6).sort((a,b)=>a.sev-b.sev)[0];if(g)out.push(NICE[g.id])}
-      if(!focus||nxt.id!==focus.id)out.push(`${focus?'Next thing':'One thing'}: ${nxt.text.say}. ${nxt.text.cue[0]}`);
+      if(!focus||nxt.id!==focus.id)out.push((focus?pick(['Alright, next thing.','Now, the next thing.']):pick(['Alright, listen here.','Okay, one thing.','Seen this a thousand times.','Here\'s what I see.']))+` ${cap(nxt.text.say)}. ${nxt.text.cue[0]}`);
       mem.focus={id:nxt.id,sev:nxt.sev,dir:nxt.dir,cue:nxt.text.cue[0]}}
   }else{const f=res.find(r=>r.id===mem.focus.id);mem.focus={...mem.focus,sev:f.sev,dir:f.dir}}
-  if(rr&&Math.abs(tempoOff)>.5&&out.length<3)out.push(tempoOff<0?`And you're a little quick from the top. ${pro} is about ${rr.toFixed(1)} to 1, you were ${c.m.ratio.toFixed(1)}.`:`Tempo's a bit slow coming down: ${c.m.ratio.toFixed(1)} to 1 against ${pro}'s ${rr.toFixed(1)}. Let it go from the top.`);
+  if(rr&&Math.abs(tempoOff)>.5&&out.length<3)out.push(tempoOff<0?`And slow down at the top, you're in a hurry. ${pro}'s about ${rr.toFixed(1)} to 1. You were ${c.m.ratio.toFixed(1)}.`:`Tempo's a bit slow coming down: ${c.m.ratio.toFixed(1)} to 1 against ${pro}'s ${rr.toFixed(1)}. Let it go from the top.`);
   mem.n++;mem.last=Object.fromEntries(res.map(r=>[r.id,r.sev]));store.set('coach',mem);
   // panel
   $('#coachMatch').hidden=false;$('#coachMatch').textContent=`${match}% match`;
