@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Swing Lab</title>
+<meta name="claude:search" content="A golf swing tracker that follows your body with pose detection from a webcam or a recorded video. It draws a skeleton over you, detects each swing automatically, and replays it in slow motion with address, top and impact marked. It measures tempo (backswing to downswing ratio against the 3:1 tour reference), head movement, hip sway, turn and lead arm, like a launch monitor screen for body motion.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap">
+<style>
+/* VOICE: a practice-range coach: calm, quick, readable from six feet away.
+   IDEA: a launch monitor screen, but for the body: live picture, then a scoreboard of numbers.
+   PICTURE: the live camera with the skeleton drawn on you, and the slow-mo replay with hand path.
+   COLOUR and TYPE: deep turf green ground, white lines, flag red accent; Barlow Condensed numbers, Barlow text.
+   LAYOUT: live stage and replay side by side on a laptop, stacked on a phone; scoreboard and session below. */
+:root{color-scheme:light dark;--bg:light-dark(#eef0e6,#0b1510);--ink:light-dark(#10201a,#e7eee8);--mute:light-dark(#55665d,#93a69a);--panel:light-dark(#ffffff,#122119);--line:light-dark(#d5dbcf,#21352a);--turf:#1f6b43;--flag:#e5483a;--good:#2e9d5a;--ok:#d29a14;--bad:#e5483a;--stage:#07110c}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,.num{font-family:"Barlow Condensed",Barlow,sans-serif;letter-spacing:.01em}
+h1{font-size:34px;line-height:1.05;margin:0}
+h2{font-size:24px;margin:0 0 10px}
+.wrap{max-width:1500px;margin:0 auto;padding:14px max(2.5vw,12px) 40px}
+header{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;justify-content:space-between;margin-bottom:12px}
+.brand{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}.brand p{margin:0;color:var(--mute)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button,select,.filebtn{font:inherit;font-size:15px;min-height:44px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
+button.primary,.filebtn.primary{background:var(--turf);border-color:var(--turf);color:#fff;font-weight:600}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button:focus-visible,select:focus-visible,.filebtn:focus-within,input:focus-visible{outline:3px solid var(--flag);outline-offset:2px}
+.filebtn input{position:absolute;opacity:0;width:1px;height:1px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}.seg button{border:0;border-radius:0}
+.grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:14px}
+@media(max-width:980px){.grid{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:12px}
+.stage{position:relative;background:var(--stage);border-radius:12px;overflow:hidden;aspect-ratio:16/9;display:grid;place-items:center}
+.stage canvas{width:100%;height:100%;object-fit:contain;display:block}
+.mirror{transform:scaleX(-1)}
+.hud{position:absolute;left:12px;top:12px;right:12px;display:flex;justify-content:space-between;gap:10px;pointer-events:none;align-items:flex-start}
+.chip{background:rgba(7,17,12,.78);color:#fff;border-radius:999px;padding:6px 14px;font-weight:600;font-size:15px;display:flex;gap:8px;align-items:center}
+.dot{width:10px;height:10px;border-radius:50%;background:#7c8a82;flex:none}
+.chip[data-s=address] .dot{background:var(--good)}.chip[data-s=swing] .dot{background:var(--flag)}.chip[data-s=ready] .dot{background:var(--ok)}
+.big{position:absolute;right:14px;bottom:12px;text-align:right;color:#fff;pointer-events:none;text-shadow:0 2px 10px rgba(0,0,0,.6)}
+.big .num{font-size:clamp(40px,7vw,92px);line-height:.9;font-weight:700}.big small{display:block;font-size:15px;opacity:.85}
+.empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:#cfe0d5;padding:20px}
+.empty b{display:block;font-family:"Barlow Condensed";font-size:28px;color:#fff}
+.meta{display:flex;justify-content:space-between;gap:8px;color:var(--mute);font-size:14px;margin-top:8px;flex-wrap:wrap}
+.tl{position:relative;margin:10px 0 4px;height:44px}
+.tl input{width:100%;margin:0;height:44px;accent-color:var(--flag)}
+.mk{position:absolute;top:-4px;transform:translateX(-50%);font-size:12px;font-weight:600;color:var(--mute);white-space:nowrap;pointer-events:none}
+.mk::after{content:"";display:block;width:2px;height:12px;background:currentColor;margin:2px auto 0}
+.mk.top{color:var(--ok)}.mk.imp{color:var(--flag)}.mk.addr{color:var(--good)}
+.score{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:12px}
+.m{border:1px solid var(--line);border-radius:12px;padding:10px 12px;border-top:4px solid var(--line)}
+.m[data-g=good]{border-top-color:var(--good)}.m[data-g=ok]{border-top-color:var(--ok)}.m[data-g=bad]{border-top-color:var(--bad)}
+.m .num{font-size:34px;font-weight:700;line-height:1}.m .l{font-size:14px;color:var(--mute)}.m .r{font-size:13px;color:var(--mute)}
+.fb{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:12px}
+@media(max-width:600px){.fb{grid-template-columns:minmax(0,1fr)}}
+.fb ul{margin:6px 0 0;padding-left:20px}.fb li{margin:4px 0}
+.fb h3{font-size:20px;margin:0}.fb .g h3{color:var(--good)}.fb .w h3{color:var(--flag)}
+.lower{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:14px;margin-top:14px}
+@media(max-width:980px){.lower{grid-template-columns:minmax(0,1fr)}}
+.fig{position:relative;height:200px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+table{width:100%;border-collapse:collapse;font-size:15px}th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}th:first-child,td:first-child{text-align:left}
+th{font-weight:600;color:var(--mute);font-size:13px}tr.sel td{background:color-mix(in srgb,var(--turf) 14%,transparent)}
+tbody tr{cursor:pointer}
+.scroll{overflow-x:auto}
+.guide{columns:2 320px;column-gap:28px}.guide p,.guide li{break-inside:avoid}
+.note{color:var(--mute);font-size:14px}
+.status{font-size:14px;color:var(--mute)}
+@media(max-width:600px){h1{font-size:30px}.hud .chip{font-size:13px}button,select,.filebtn{padding:8px 10px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="brand"><h1>Swing Lab</h1><p>Live body tracking, swing detection, slow-mo replay and tempo</p></div>
+  <div class="bar">
+    <button id="camBtn" class="primary">Start camera</button>
+    <select id="camSel" aria-label="Camera" hidden></select>
+    <label class="filebtn">Analyze a video<input id="fileIn" type="file" accept="video/*"></label>
+    <button id="fsBtn" title="Fullscreen">Fullscreen</button>
+  </div>
+</header>
+
+<div class="bar" style="margin-bottom:12px">
+  <span class="note">Camera</span>
+  <div class="seg" role="group" aria-label="Camera view"><button data-view="face">Face-on</button><button data-view="dtl">Down the line</button></div>
+  <span class="note">Golfer</span>
+  <div class="seg" role="group" aria-label="Handedness"><button data-hand="R">Right-handed</button><button data-hand="L">Left-handed</button></div>
+  <button id="mirBtn">Mirror</button>
+  <button id="spkBtn">Speak tempo</button>
+  <span class="status" id="status">Model not loaded yet. It loads when you start the camera or pick a video.</span>
+</div>
+
+<div class="grid">
+  <section class="card" aria-label="Live view">
+    <div class="stage" id="liveStage">
+      <canvas id="live"></canvas>
+      <div class="empty" id="liveEmpty"><div><b>Press Start camera</b>Stand back so your whole body, club and feet are in frame.</div></div>
+      <div class="hud"><div class="chip" id="chip" data-s="idle"><span class="dot"></span><span id="chipTxt">Camera off</span></div><div class="chip" id="fps">— fps</div></div>
+      <div class="big" id="bigLive" hidden><div class="num" id="bigNum">3.0:1</div><small id="bigSub"></small></div>
+    </div>
+    <div class="meta"><span id="liveHint">Swings are caught automatically. If one is missed, press Analyze last swing (or the A key) within 5 seconds.</span></div>
+    <div class="bar" style="margin-top:8px"><button id="manBtn" class="primary">Analyze last swing</button><button id="dbgBtn">Debug</button></div>
+    <div id="dbgBox" hidden><canvas id="spark" style="width:100%;height:70px;display:block;margin-top:8px;border:1px solid var(--line);border-radius:8px"></canvas><div class="note" id="dbgTxt"></div><p class="note">Red line: hand height over the last 4 seconds (grey line is shoulder height; up is higher). A swing should show a clear rise and drop.</p></div>
+  </section>
+
+  <section class="card" aria-label="Replay">
+    <div class="stage"><canvas id="rep"></canvas>
+      <div class="empty" id="repEmpty"><div><b>Replay shows here</b>After each swing it loops in slow motion.</div></div>
+    </div>
+    <div class="tl" id="tl"><input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Replay position"></div>
+    <div class="bar">
+      <button id="playBtn">Pause</button>
+      <div class="seg" role="group" aria-label="Speed"><button data-spd="1">1×</button><button data-spd=".5">½×</button><button data-spd=".25">¼×</button><button data-spd=".1">⅒×</button></div>
+      <button id="prevF" aria-label="Previous frame">◀ Frame</button><button id="nextF" aria-label="Next frame">Frame ▶</button>
+      <div class="seg" role="group" aria-label="Jump to"><button data-jump="addr">Takeaway</button><button data-jump="top">Top</button><button data-jump="imp">Impact</button></div>
+    </div>
+  </section>
+</div>
+
+<section class="card" style="margin-top:14px" aria-label="Swing report">
+  <h2 id="headline">No swing yet</h2>
+  <div class="score" id="score"></div>
+  <div class="fb"><div class="g"><h3>What went right</h3><ul id="good"><li class="note">Make a swing to see this.</li></ul></div><div class="w"><h3>What to work on</h3><ul id="work"><li class="note">Make a swing to see this.</li></ul></div></div>
+  <p class="note">Turn and arm angles come from the model's 3D estimate from a single camera, so treat them as rough. Timing is accurate to about one camera frame, so 60 fps beats 30.</p>
+</section>
+
+<div class="lower">
+  <section class="card" aria-label="Session">
+    <div class="bar" style="justify-content:space-between"><h2>Session tempo</h2><button id="clrBtn">Clear session</button></div>
+    <div class="fig"><svg id="chart" role="img" aria-label="Tempo ratio by swing"></svg></div>
+    <div class="scroll"><table><thead><tr><th>Swing</th><th>Back</th><th>Down</th><th>Ratio</th><th>Head</th><th>Turn</th></tr></thead><tbody id="hist"></tbody></table></div>
+    <p class="note">The last three swings keep their video for replay; tap a row to reload one. Numbers for the session stay in this browser.</p>
+  </section>
+  <section class="card guide" aria-label="Setup">
+    <h2>Setup</h2>
+    <p><b>Face-on:</b> camera at chest height, square to you, about 8 to 10 feet away, ball in the middle of the frame. Best for tempo, head movement and hip sway.</p>
+    <p><b>Down the line:</b> camera behind you on your target line, aimed at your hands, about 8 to 10 feet back. Best for posture and spine angle through impact.</p>
+    <p><b>Use your iPhone as the camera:</b> on a Mac, put the iPhone on a tripod, then pick it from the camera list (Continuity Camera). The laptop becomes your big screen.</p>
+    <p><b>Light and clothes:</b> light in front of you, not behind; fitted clothes help the tracker find joints.</p>
+    <p><b>Recorded clips:</b> regular-speed video works best. Slow-motion clips from the phone play back slowed, so their timing reads long.</p>
+    <p><b>Tempo:</b> tour players cluster near a 3:1 backswing to downswing ratio, with the whole motion around 0.9 to 1.2 seconds.</p>
+  </section>
+</div>
+</div>
+
+<script type="module">
+{
+const VER='1.2.3', CDN=`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VER}/`;
+const GCS='https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task';
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const store={get(k,d){try{const v=localStorage.getItem('swinglab.'+k);return v==null?d:JSON.parse(v)}catch{return d}},set(k,v){try{localStorage.setItem('swinglab.'+k,JSON.stringify(v))}catch{}}};
+const S=Object.assign({view:'face',hand:'R',mirror:true,speak:false,debug:true},store.get('settings',{}));
+const saveS=()=>store.set('settings',S);
+const status=t=>$('#status').textContent=t;
+
+/* ---------- settings UI ---------- */
+function syncUI(){
+  $$('[data-view]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.view===S.view));
+  $$('[data-hand]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.hand===S.hand));
+  $('#mirBtn').setAttribute('aria-pressed',S.mirror);$('#dbgBtn').setAttribute('aria-pressed',!!S.debug);$("#dbgBox").hidden=!S.debug;$('#spkBtn').setAttribute('aria-pressed',S.speak);
+  $('#live').classList.toggle('mirror',S.mirror);$('#rep').classList.toggle('mirror',S.mirror);
+}
+$$('[data-view]').forEach(b=>b.onclick=()=>{S.view=b.dataset.view;saveS();syncUI();if(cur)showReport(cur)});
+$$('[data-hand]').forEach(b=>b.onclick=()=>{S.hand=b.dataset.hand;saveS();syncUI();if(cur)showReport(cur)});
+$('#dbgBtn').onclick=()=>{S.debug=!S.debug;saveS();syncUI()};
+$('#mirBtn').onclick=()=>{S.mirror=!S.mirror;saveS();syncUI()};
+$('#spkBtn').onclick=()=>{S.speak=!S.speak;saveS();syncUI();if(S.speak)say('Tempo will be spoken after each swing')};
+$('#fsBtn').onclick=()=>{const el=document.documentElement;(document.fullscreenElement?document.exitFullscreen():el.requestFullscreen?.())?.catch?.(()=>status('Fullscreen is not allowed here.'))};
+function say(t){try{speechSynthesis.cancel();speechSynthesis.speak(new SpeechSynthesisUtterance(t))}catch{}}
+
+/* ---------- model ---------- */
+let lmk=null,loading=null;
+async function loadModel(){
+  if(lmk)return lmk; if(loading)return loading;
+  loading=(async()=>{
+    status('Loading the pose model (about 25 MB the first time)…');
+    let local=null;try{if(/^https?:$/.test(location.protocol))local=new URL('vendor/',document.baseURI).href}catch{}
+    let vision,wasm,model,isLocal=false;
+    if(local){try{vision=await import(local+'vision_bundle.js');isLocal=true}catch{}}
+    if(!vision)vision=await import(CDN+'vision_bundle.mjs');
+    wasm=isLocal?local+'wasm':CDN+'wasm';
+    const fs=await vision.FilesetResolver.forVisionTasks(wasm);
+    if(isLocal){const b=atob((await(await fetch(local+'pose_landmarker_full.b64.txt')).text()).trim());model=new Uint8Array(b.length);for(let i=0;i<b.length;i++)model[i]=b.charCodeAt(i)}
+    const opts=d=>({baseOptions:{...(isLocal?{modelAssetBuffer:model}:{modelAssetPath:GCS}),delegate:d},runningMode:'VIDEO',numPoses:1,minPoseDetectionConfidence:.5,minPosePresenceConfidence:.5,minTrackingConfidence:.5});
+    try{lmk=await vision.PoseLandmarker.createFromOptions(fs,opts('GPU'))}catch(e){lmk=await vision.PoseLandmarker.createFromOptions(fs,opts('CPU'))}
+    status('Pose model ready.');return lmk;
+  })();
+  try{return await loading}catch(e){loading=null;status('Could not load the pose model: '+(e.message||e));throw e}
+}
+
+/* ---------- sources ---------- */
+const video=document.createElement('video');video.playsInline=true;video.muted=true;
+const live=$('#live'),lctx=live.getContext('2d');
+let mode=null,running=false,stream=null,lastMedia=-1,detT=0;
+async function startCam(id){
+  try{
+    await loadModel();
+    stopAll();
+    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{deviceId:id?{exact:id}:undefined,width:{ideal:1280},height:{ideal:720},frameRate:{ideal:60}}});
+    video.srcObject=stream;video.src='';await video.play();
+    mode='live';S.mirror=store.get('settings',{}).mirror??true;syncUI();begin();
+    $('#camBtn').textContent='Stop camera';
+    const devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');
+    const sel=$('#camSel'),curId=stream.getVideoTracks()[0].getSettings().deviceId;
+    sel.innerHTML='';devs.forEach((d,i)=>{const o=document.createElement('option');o.value=d.deviceId;o.textContent=d.label||('Camera '+(i+1));o.selected=d.deviceId===curId;sel.append(o)});
+    sel.hidden=devs.length<2;
+    const st=stream.getVideoTracks()[0].getSettings();status(`Camera on: ${st.width}×${st.height} at ${Math.round(st.frameRate||30)} fps.`);
+  }catch(e){
+    if(!lmk)return;
+    status(e.name==='NotAllowedError'||e.name==='SecurityError'?'Camera access was blocked. This viewer may not allow cameras: open the downloaded file in Chrome on your laptop, or use Analyze a video.':'Camera error: '+(e.message||e.name));
+  }
+}
+$('#camBtn').onclick=()=>{if(mode==='live'){stopAll();$('#camBtn').textContent='Start camera';chip('idle','Camera off')}else startCam()};
+$('#camSel').onchange=e=>startCam(e.target.value);
+$('#fileIn').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;e.target.value='';
+  try{await loadModel()}catch{return}
+  stopAll();video.srcObject=null;video.src=URL.createObjectURL(f);video.playbackRate=.5;
+  mode='file';S.mirror=false;syncUI();$('#camBtn').textContent='Start camera';
+  try{await video.play()}catch(err){status('This video could not be played here: '+err.message);return}
+  begin();status('Analyzing the video at half speed so every frame is tracked…');
+  video.onended=()=>{running=false;status(`Finished the video. ${fileSwings} swing${fileSwings===1?'':'s'} found.`);chip('idle','Video finished')};
+};
+let fileSwings=0;
+function stopAll(){running=false;stream?.getTracks().forEach(t=>t.stop());stream=null;video.pause();video.onended=null}
+function begin(){
+  resetDetector();ring.length=0;fileSwings=0;lastMedia=-1;
+  const w=Math.min(video.videoWidth||1280,1280);live.width=w;live.height=Math.round(w*(video.videoHeight||720)/(video.videoWidth||1280));
+  $('#liveStage').style.aspectRatio=`${live.width}/${live.height}`;
+  $('#liveEmpty').hidden=true;running=true;
+  if(video.requestVideoFrameCallback)video.requestVideoFrameCallback(onFrame);else requestAnimationFrame(rafFrame);
+}
+function rafFrame(){if(!running)return;onFrame(performance.now(),{mediaTime:video.currentTime});requestAnimationFrame(rafFrame)}
+let fpsN=0,fpsT=performance.now();
+function onFrame(now,meta){
+  if(!running)return;
+  const t=mode==='file'?meta.mediaTime*1000:performance.now();
+  if(t>lastMedia&&video.readyState>=2){lastMedia=t;try{process(t)}catch(e){console.error(e)}}
+  if(video.requestVideoFrameCallback)video.requestVideoFrameCallback(onFrame);
+}
+
+/* ---------- drawing ---------- */
+const BONES=[[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28],[27,29],[28,30],[29,31],[30,32],[27,31],[28,32],[15,19],[16,20]];
+const leadIdx=()=>S.hand==='R'?{sh:11,el:13,wr:15,hip:23,tsh:12,thip:24}:{sh:12,el:14,wr:16,hip:24,tsh:11,thip:23};
+function drawPose(c,lm,W,H,alpha=1){
+  if(!lm)return;const L=leadIdx(),leadSet=new Set([L.sh,L.el,L.wr,L.hip,S.hand==='R'?25:26,S.hand==='R'?27:28,S.hand==='R'?19:20]);
+  c.save();c.globalAlpha=alpha;c.lineCap='round';c.lineWidth=Math.max(3,W/240);
+  for(const[a,b]of BONES){const p=lm[a],q=lm[b];if((p.v??1)<.3||(q.v??1)<.3)continue;c.strokeStyle=leadSet.has(a)&&leadSet.has(b)?'#ffd23f':'#7ef0b0';c.beginPath();c.moveTo(p.x*W,p.y*H);c.lineTo(q.x*W,q.y*H);c.stroke()}
+  c.fillStyle='#fff';for(const i of[0,11,12,13,14,15,16,23,24,25,26,27,28]){const p=lm[i];if((p.v??1)<.3)continue;c.beginPath();c.arc(p.x*W,p.y*H,Math.max(3,W/200),0,7);c.fill()}
+  c.restore();
+}
+function drawTrail(c,pts,W,H,split){
+  if(pts.length<2)return;c.save();c.lineWidth=Math.max(2,W/320);c.lineJoin='round';
+  for(let i=1;i<pts.length;i++){c.strokeStyle=pts[i].t>split?'#e5483a':'#ffd23f';c.beginPath();c.moveTo(pts[i-1].x*W,pts[i-1].y*H);c.lineTo(pts[i].x*W,pts[i].y*H);c.stroke()}
+  c.restore();
+}
+
+/* ---------- frame ring buffer ---------- */
+const ring=[],RING_MS=5500,FW=480;
+let pool=[];
+function grabFrame(){
+  const c=pool.pop()||document.createElement('canvas');c.width=FW;c.height=Math.round(FW*live.height/live.width);
+  c.getContext('2d').drawImage(video,0,0,c.width,c.height);return c;
+}
+
+/* ---------- per-frame ---------- */
+function process(t){
+  const res=lmk.detectForVideo(video,detT=Math.max(detT+1,performance.now()));
+  const W=live.width,H=live.height;lctx.drawImage(video,0,0,W,H);
+  const raw=res.landmarks?.[0],wraw=res.worldLandmarks?.[0];
+  const lm=raw?raw.map(p=>({x:p.x,y:p.y,v:p.visibility??1})):null;
+  const wl=wraw?wraw.map(p=>({x:p.x,y:p.y,z:p.z})):null;
+  const fr={t,lm,wl,c:grabFrame()};ring.push(fr);
+  while(ring.length&&t-ring[0].t>RING_MS){const o=ring.shift();if(o.c&&!o.keep)pool.push(o.c)}
+  if(D.state!=='watch')drawTrail(lctx,ring.filter(f=>f.t>=D.trail&&f.lm).map(f=>({...hands(f.lm),t:f.t})),W,H,D.state==='down'?D.peak.t:1e15);
+  drawPose(lctx,lm,W,H);
+  detect(fr);showDbg();
+  fpsN++;const n=performance.now();if(n-fpsT>1000){$('#fps').textContent=`${Math.round(fpsN*1000/(n-fpsT))} fps`;fpsN=0;fpsT=n}
+}
+
+/* ---------- geometry ---------- */
+const asp=()=>live.width/live.height;
+const P=(lm,i)=>({x:lm[i].x*asp(),y:lm[i].y});
+const mid=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+function hands(lm){return{x:(lm[15].x+lm[16].x)/2,y:(lm[15].y+lm[16].y)/2}}
+function feat(fr){
+  const lm=fr.lm;if(!lm)return null;
+  if(Math.min(lm[11].v,lm[12].v)<.3||Math.min(lm[23].v,lm[24].v)<.15)return null;
+  const sh=mid(P(lm,11),P(lm,12)),hip=mid(P(lm,23),P(lm,24));
+  return{t:fr.t,h:mid(P(lm,15),P(lm,16)),head:P(lm,0),sh,hip,T:dist(sh,hip)};
+}
+
+/* ---------- swing detector ---------- */
+// Watches for any big up-then-down hand motion, then finds address, top and impact in the buffered frames.
+let D;const hist=[],dbg={pose:'–',hands:null,state:'watch',last:'none yet'};
+const READY='Ready: swing when you like';
+function resetDetector(){D={state:'watch',lost:0,peak:null,since:-1e15};hist.length=0;chip('ready',READY)}
+function chip(s,t){$('#chip').dataset.s=s;$('#chipTxt').textContent=t}
+const median=a=>{const v=[...a].sort((x,y)=>x-y);return v[v.length>>1]};
+function detect(fr){
+  const f=feat(fr);
+  if(!f){D.lost++;dbg.pose='not found';if(D.lost===15)chip('idle','Can\'t see you: get head to hips in frame');return}
+  if(D.lost>=15)chip('ready',READY);D.lost=0;dbg.pose='tracking';
+  hist.push(f);while(hist.length&&f.t-hist[0].t>4000)hist.shift();
+  const T=median(hist.slice(-45).map(h=>h.T));dbg.hands=(f.h.y-f.sh.y)/T;
+  const recent=hist.filter(h=>f.t-h.t<=1500&&h.t>=D.since);
+  const lowY=Math.max(...recent.map(h=>h.h.y));
+  switch(D.state){
+    case'watch':
+      if((lowY-f.h.y)/T>.55){D.state='up';D.peak=f;D.trail=f.t-900;chip('swing','Swinging…')}
+      break;
+    case'up':
+      if(f.h.y<D.peak.h.y)D.peak=f;
+      if(f.t-D.peak.t>1800){D.state='watch';D.since=f.t;chip('ready',READY);dbg.last='hands stayed up, ignored';break}
+      if((f.h.y-D.peak.h.y)/T>.45){D.state='down';D.downAt=f.t}
+      break;
+    case'down':
+      if(f.t-D.downAt>850){
+        const r=analyze(D.peak.t-2800,f.t,D.peak.t);
+        D.state='watch';D.since=f.t;chip('ready',READY);
+        dbg.last=r.ok?`swing caught (tempo ${r.ratio.toFixed(1)}:1)`:'motion ignored: '+r.why;
+      }
+      break;
+  }
+  dbg.state={watch:'watching',up:'hands rising',down:'finishing'}[D.state];
+}
+function analyze(t0,t1,hint){
+  const F=ring.filter(f=>f.t>=t0&&f.t<=t1).map(f=>({f,g:feat(f)})).filter(x=>x.g);
+  if(F.length<10)return{ok:false,why:'too few frames with your body tracked'};
+  const T=median(F.map(x=>x.g.T));
+  const cand=hint==null?F:F.filter(x=>Math.abs(x.f.t-hint)<=400);
+  const top=(cand.length?cand:F).reduce((a,b)=>b.g.h.y<a.g.h.y?b:a),ti=F.indexOf(top);
+  const pre=F.slice(0,ti).filter(x=>top.f.t-x.f.t>=250);
+  if(pre.length<4)return{ok:false,why:'no still setup found before the swing'};
+  // address: the stillest 300 ms with hands below the shoulders
+  let best=null,bestM=1e9;
+  for(let i=0;i<pre.length;i++){
+    const w=pre.filter(x=>x.f.t>=pre[i].f.t&&x.f.t<=pre[i].f.t+300);if(w.length<3)continue;
+    if(w.some(x=>x.g.h.y-x.g.sh.y<.25*T))continue;
+    let m=0;for(let j=1;j<w.length;j++)m+=dist(w[j].g.h,w[j-1].g.h);m/=(w.at(-1).f.t-w[0].f.t)||1;
+    if(m<bestM){bestM=m;best=w}}
+  if(!best)best=[pre.reduce((a,b)=>b.g.h.y>a.g.h.y?b:a)];
+  const ah={x:best.reduce((s,x)=>s+x.g.h.x,0)/best.length,y:best.reduce((s,x)=>s+x.g.h.y,0)/best.length};
+  const rise=(ah.y-top.g.h.y)/T;
+  if(rise<.45)return{ok:false,why:`hands only rose ${rise.toFixed(2)} torso lengths`};
+  // takeaway: last moment hands were within 0.07 torso of address, interpolated
+  const thr=.07*T;let take=best.at(-1).f.t;
+  for(let i=ti;i>0;i--){const d1=dist(F[i].g.h,ah),d0=dist(F[i-1].g.h,ah);if(d0<thr){const k=(thr-d0)/((d1-d0)||1e-6);take=F[i-1].f.t+Math.min(1,Math.max(0,k))*(F[i].f.t-F[i-1].f.t);break}if(F[i-1].f.t<best[0].f.t)break}
+  // impact: hands back down to address height (or their lowest point)
+  const lvl=ah.y-.08*T;let imp=null,low=top;
+  for(let i=ti+1;i<F.length&&F[i].f.t-top.f.t<900;i++){const p=F[i-1],q=F[i];if(q.g.h.y>low.g.h.y)low=q;
+    if(q.g.h.y>=lvl){const k=(lvl-p.g.h.y)/((q.g.h.y-p.g.h.y)||1e-6);imp=p.f.t+Math.min(1,Math.max(0,k))*(q.f.t-p.f.t);break}}
+  if(imp==null){const fr=ring.filter(f=>f.t>=t0&&f.t<=t1);imp=refineTop(fr,low.f)}
+  const frames=ring.filter(f=>f.t>=t0&&f.t<=t1);
+  const topT=refineTop(frames,top.f);
+  const back=(topT-take)/1000,down=(imp-topT)/1000;
+  if(back<.3)return{ok:false,why:`backswing too short (${back.toFixed(2)} s)`};
+  if(back>2.6)return{ok:false,why:`backswing too long (${back.toFixed(2)} s)`};
+  if(down<.08||down>.9)return{ok:false,why:`downswing time looked wrong (${down.toFixed(2)} s)`};
+  finalize(take,topT,imp,Math.min(t1,imp+900));
+  return{ok:true,ratio:back/down};
+}
+function manual(){
+  if(!running&&!ring.length){status('Start the camera or a video first.');return}
+  const now=ring.at(-1)?.t??0,r=analyze(now-5000,now,null);
+  dbg.last=r.ok?`swing caught by hand (tempo ${r.ratio.toFixed(1)}:1)`:'manual check found no swing: '+r.why;showDbg();
+}
+$('#manBtn').onclick=manual;
+document.addEventListener('keydown',e=>{if((e.key==='a'||e.key==='A')&&!e.target.closest('input,select'))manual()});
+const spark=$('#spark'),sctx=spark.getContext('2d');
+function showDbg(){
+  if(!S.debug)return;
+  const h=dbg.hands;
+  $('#dbgTxt').textContent=`Body: ${dbg.pose} · Hands: ${h==null?'–':Math.abs(h).toFixed(2)+' torso '+(h>0?'below':'above')+' shoulders'} · ${dbg.state} · Last: ${dbg.last}`;
+  const W=spark.width=spark.clientWidth*devicePixelRatio,H=spark.height=spark.clientHeight*devicePixelRatio;if(!W||hist.length<2)return;
+  const t1=hist.at(-1).t,T=median(hist.map(h=>h.T));
+  sctx.clearRect(0,0,W,H);sctx.strokeStyle='rgba(128,128,128,.5)';sctx.lineWidth=1;
+  const y=v=>H*(.06+Math.max(0,Math.min(1,(v+1.6)/3.9))*.88);  // v = hands below shoulders in torso lengths
+  sctx.beginPath();sctx.moveTo(0,y(0));sctx.lineTo(W,y(0));sctx.stroke();
+  sctx.strokeStyle='#e5483a';sctx.lineWidth=2*devicePixelRatio;sctx.beginPath();
+  hist.forEach((g,i)=>{const X=W-(t1-g.t)/4000*W,Y=y((g.h.y-g.sh.y)/T);i?sctx.lineTo(X,Y):sctx.moveTo(X,Y)});sctx.stroke();
+}
+/* ---------- metrics ---------- */
+const deg=r=>r*180/Math.PI;
+function angle3(a,b,c){const u={x:a.x-b.x,y:a.y-b.y,z:a.z-b.z},v={x:c.x-b.x,y:c.y-b.y,z:c.z-b.z};const d=(u.x*v.x+u.y*v.y+u.z*v.z)/(Math.hypot(u.x,u.y,u.z)*Math.hypot(v.x,v.y,v.z)||1);return deg(Math.acos(Math.max(-1,Math.min(1,d))))}
+function yawDiff(w0,w1,a,b){const v0={x:w0[a].x-w0[b].x,z:w0[a].z-w0[b].z},v1={x:w1[a].x-w1[b].x,z:w1[a].z-w1[b].z};let d=deg(Math.atan2(v1.z,v1.x)-Math.atan2(v0.z,v0.x));while(d>180)d-=360;while(d<-180)d+=360;return Math.abs(d)}
+function nearest(frames,t){let b=frames[0];for(const f of frames)if(Math.abs(f.t-t)<Math.abs(b.t-t))b=f;return b}
+function refineTop(frames,top){
+  // parabola through the highest frame and its neighbours; its vertex is the top
+  const i=frames.indexOf(top);if(i<1||i>=frames.length-1||!frames[i-1].lm||!frames[i+1].lm)return top.t;
+  const y0=hands(frames[i-1].lm).y,y1=hands(top.lm).y,y2=hands(frames[i+1].lm).y,den=y0-2*y1+y2;
+  if(Math.abs(den)<1e-9)return top.t;const o=Math.max(-.5,Math.min(.5,.5*(y0-y2)/den));
+  return top.t+o*(o>0?frames[i+1].t-top.t:top.t-frames[i-1].t);
+}
+function finalize(take,top,imp,end){
+  const frames=ring.filter(f=>f.t>=take-700&&f.t<=end);if(frames.length<8)return;
+  frames.forEach(f=>f.keep=true);
+  const clip={id:Date.now(),frames,take,top,imp,view:S.view,hand:S.hand,aspect:asp()};
+  clip.m=metrics(clip);
+  clips.unshift(clip);while(clips.length>3){const o=clips.pop();o.frames.forEach(f=>{f.keep=false})}
+  const row={id:clip.id,n:(hstore.at(-1)?.n||0)+1,...clip.m};hstore.push(row);store.set('session',hstore.slice(-200));
+  if(mode==='file')fileSwings++;
+  loadClip(clip);renderHist();
+  const big=$('#bigLive');big.hidden=false;$('#bigNum').textContent=`${clip.m.ratio.toFixed(1)}:1`;$('#bigSub').textContent=`Back ${clip.m.back.toFixed(2)} s · Down ${clip.m.down.toFixed(2)} s`;
+  if(S.speak)say(`Tempo ${clip.m.ratio.toFixed(1)} to 1. ${clip.m.tip||''}`);
+}
+function metrics(c){
+  const fr=c.frames,A=nearest(fr,c.take-120),Tp=nearest(fr,c.top),I=nearest(fr,c.imp);
+  const m={back:(c.top-c.take)/1000,down:(c.imp-c.top)/1000};m.ratio=m.back/m.down;m.total=m.back+m.down;
+  const fa=feat(A)||feat(fr.find(f=>f.lm))||{};const L=leadIdx();
+  // metres per normalized unit using the 3D torso length at address
+  let Tm=.5;if(A.wl){const w=A.wl,s={x:(w[11].x+w[12].x)/2,y:(w[11].y+w[12].y)/2,z:(w[11].z+w[12].z)/2},h={x:(w[23].x+w[24].x)/2,y:(w[23].y+w[24].y)/2,z:(w[23].z+w[24].z)/2};Tm=Math.hypot(s.x-h.x,s.y-h.y,s.z-h.z)||.5}
+  const inch=u=>u/(fa.T||1)*Tm*39.37;
+  let head=0,headX=0,headY=0,sway=0;
+  for(const f of fr){if(f.t<c.take||f.t>c.imp)continue;const g=feat(f);if(!g||!fa.head)continue;
+    head=Math.max(head,dist(g.head,fa.head));headX=Math.max(headX,Math.abs(g.head.x-fa.head.x));headY=Math.max(headY,Math.abs(g.head.y-fa.head.y));
+    if(f.t<=c.top)sway=Math.max(sway,Math.abs(g.hip.x-fa.hip.x))}
+  m.head=inch(head);m.headX=inch(headX);m.headY=inch(headY);m.sway=inch(sway);
+  const fi=feat(I);
+  if(fi&&fa.hip){const tilt=g=>deg(Math.atan2(Math.abs(g.sh.x-g.hip.x),g.hip.y-g.sh.y));m.spine0=tilt(fa);m.spine1=tilt(fi);m.spineD=m.spine1-m.spine0;
+    const dir=S.hand==='R'?1:-1;m.hipFwd=inch((fi.hip.x-fa.hip.x)*dir)}
+  if(A.wl&&Tp.wl){m.shTurn=yawDiff(A.wl,Tp.wl,11,12);m.hipTurn=yawDiff(A.wl,Tp.wl,23,24);m.xf=m.shTurn-m.hipTurn;m.arm=angle3(Tp.wl[L.sh],Tp.wl[L.el],Tp.wl[L.wr])}
+  m.tip=tipFor(m,c.view);return m;
+}
+const grade=(v,good,ok)=>v==null||isNaN(v)?'':good(v)?'good':ok(v)?'ok':'bad';
+function rules(m,view){
+  const R=[
+    {k:'ratio',l:'Tempo ratio',v:m.ratio,f:v=>v.toFixed(1)+':1',r:'Tour ≈ 3:1',g:grade(m.ratio,v=>v>=2.7&&v<=3.3,v=>v>=2.4&&v<=3.7),
+      good:'Tempo is right in the tour window, close to 3:1.',
+      bad:m.ratio<2.7?'Backswing is quick for your downswing. Let the club finish going back before you start down.':'Downswing is slow next to your backswing, or the top lingers. Keep the transition flowing.'},
+    {k:'back',l:'Backswing',v:m.back,f:v=>v.toFixed(2)+' s',r:'Tour ≈ 0.7–0.9 s',g:''},
+    {k:'down',l:'Downswing',v:m.down,f:v=>v.toFixed(2)+' s',r:'Tour ≈ 0.23–0.3 s',g:''},
+    {k:'head',l:'Head movement',v:m.head,f:v=>v.toFixed(1)+' in',r:'Steady ≤ 2 in',g:grade(m.head,v=>v<=2,v=>v<=4),
+      good:'Head stayed steady through impact.',bad:`Head moved about ${m.head.toFixed(1)} in by impact (${view==='face'?'mostly side to side '+m.headX.toFixed(1)+' in':'mostly up and down '+m.headY.toFixed(1)+' in'}). Keep it quiet over the ball.`}
+  ];
+  if(view==='face')R.push({k:'sway',l:'Hip sway (back)',v:m.sway,f:v=>v.toFixed(1)+' in',r:'Turn, don\'t slide: ≤ 2.5 in',g:grade(m.sway,v=>v<=2.5,v=>v<=4.5),good:'Hips turned without sliding off the ball.',bad:`Hips slid about ${m.sway.toFixed(1)} in on the way back. Feel the trail hip turn behind you rather than drift.`});
+  else{R.push({k:'spineD',l:'Spine tilt change',v:m.spineD,f:v=>(v>0?'+':'')+v.toFixed(0)+'°',r:'Hold posture: ±5°',g:grade(m.spineD==null?null:Math.abs(m.spineD),v=>v<=5,v=>v<=10),good:'Held your spine angle into impact.',bad:m.spineD<0?`Stood up ${Math.abs(m.spineD).toFixed(0)}° by impact (early extension). Keep your chest over the ball.`:`Bent over ${m.spineD.toFixed(0)}° more by impact. Stay tall through the ball.`});
+    R.push({k:'hipFwd',l:'Hips toward ball',v:m.hipFwd,f:v=>v.toFixed(1)+' in',r:'Stay back: ≤ 1.5 in',g:grade(m.hipFwd,v=>v<=1.5,v=>v<=3),good:'Hips stayed back off the ball through impact.',bad:`Hips moved about ${m.hipFwd?.toFixed(1)} in toward the ball. Keep your rear end on the line you set at address.`})}
+  R.push({k:'shTurn',l:'Shoulder turn (est.)',v:m.shTurn,f:v=>v.toFixed(0)+'°',r:'Full ≈ 80–100°',g:grade(m.shTurn,v=>v>=80,v=>v>=65),good:'Full shoulder turn at the top.',bad:'Shoulder turn looks short. Let your lead shoulder work under your chin.'});
+  R.push({k:'hipTurn',l:'Hip turn (est.)',v:m.hipTurn,f:v=>v.toFixed(0)+'°',r:'Typical 35–55°',g:''});
+  R.push({k:'arm',l:'Lead arm at top',v:m.arm,f:v=>v.toFixed(0)+'°',r:'Straight ≈ 160°+',g:grade(m.arm,v=>v>=160,v=>v>=145),good:'Lead arm stayed long at the top, keeping your width.',bad:'Lead arm bends a lot at the top. Keep width by pushing the hands away going back.'});
+  R.push({k:'total',l:'Total swing',v:m.total,f:v=>v.toFixed(2)+' s',r:'Tour ≈ 0.9–1.2 s',g:''});
+  return R.filter(r=>r.v!=null&&!isNaN(r.v));
+}
+function tipFor(m,view){const b=rules(m,view).find(r=>r.g==='bad');return b?b.bad.split('.')[0]+'.':''}
+
+/* ---------- replay ---------- */
+const rep=$('#rep'),rctx=rep.getContext('2d');let clips=[],cur=null,ph=0,spd=.5,playing=true,lastRaf=0;
+function loadClip(c){
+  cur=c;ph=0;playing=true;$('#playBtn').textContent='Pause';$('#repEmpty').hidden=true;
+  const f0=c.frames[0].c;rep.width=f0.width*2;rep.height=f0.height*2;rep.parentElement.style.aspectRatio=`${f0.width}/${f0.height}`;
+  const d=dur(),mk=(cls,t,l)=>`<span class="mk ${cls}" style="left:${(t-c.frames[0].t)/d*100}%">${l}</span>`;
+  $('#tl').querySelectorAll('.mk').forEach(e=>e.remove());
+  $('#tl').insertAdjacentHTML('afterbegin',mk('addr',c.take,'Takeaway')+mk('top',c.top,'Top')+mk('imp',c.imp,'Impact'));
+  showReport(c);renderHist();
+}
+const dur=()=>cur.frames.at(-1).t-cur.frames[0].t||1;
+function frameAt(t){const fr=cur.frames;let lo=0,hi=fr.length-1;while(lo<hi){const m=(lo+hi+1)>>1;if(fr[m].t<=t)lo=m;else hi=m-1}return lo}
+function drawRep(){
+  if(!cur)return;const fr=cur.frames,t=fr[0].t+ph,i=frameAt(t),f=fr[i],W=rep.width,H=rep.height;
+  rctx.drawImage(f.c,0,0,W,H);
+  const A=nearest(fr,cur.take-120);
+  if(A.lm){rctx.save();rctx.setLineDash([8,8]);rctx.strokeStyle='rgba(255,255,255,.75)';rctx.lineWidth=2;
+    const n=A.lm[0],r=Math.abs(A.lm[11].x-A.lm[12].x)*W*.45+W*.02;rctx.beginPath();rctx.arc(n.x*W,n.y*H,r,0,7);rctx.stroke();
+    const s=mid(A.lm[11],A.lm[12]),h=mid(A.lm[23],A.lm[24]);const dx=s.x-h.x,dy=s.y-h.y;rctx.beginPath();rctx.moveTo((h.x-dx*.3)*W,(h.y-dy*.3)*H);rctx.lineTo((s.x+dx*.5)*W,(s.y+dy*.5)*H);rctx.stroke();rctx.restore()}
+  drawTrail(rctx,fr.slice(0,i+1).filter(g=>g.lm&&g.t>=cur.take).map(g=>({...hands(g.lm),t:g.t})),W,H,cur.top);
+  drawPose(rctx,f.lm,W,H);
+  $('#scrub').value=Math.round(ph/dur()*1000);
+}
+function loop(ts){
+  const dt=lastRaf?ts-lastRaf:0;lastRaf=ts;
+  if(cur&&playing){ph+=dt*spd;if(ph>dur()+300)ph=0;drawRep()}
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+$('#playBtn').onclick=()=>{playing=!playing;$('#playBtn').textContent=playing?'Pause':'Play'};
+$('#scrub').oninput=e=>{if(!cur)return;playing=false;$('#playBtn').textContent='Play';ph=e.target.value/1000*dur();drawRep()};
+$$('[data-spd]').forEach(b=>b.onclick=()=>{spd=+b.dataset.spd;$$('[data-spd]').forEach(x=>x.setAttribute('aria-pressed',x===b))});
+$('[data-spd=".5"]').setAttribute('aria-pressed',true);
+function step(d){if(!cur)return;playing=false;$('#playBtn').textContent='Play';const fr=cur.frames,i=Math.max(0,Math.min(fr.length-1,frameAt(fr[0].t+ph)+d));ph=fr[i].t-fr[0].t;drawRep()}
+$('#prevF').onclick=()=>step(-1);$('#nextF').onclick=()=>step(1);
+$$('[data-jump]').forEach(b=>b.onclick=()=>{if(!cur)return;playing=false;$('#playBtn').textContent='Play';ph={addr:cur.take,top:cur.top,imp:cur.imp}[b.dataset.jump]-cur.frames[0].t;drawRep()});
+document.addEventListener('keydown',e=>{if(e.target.closest('input,select,button')&&e.key===' ')return;if(e.key==='ArrowLeft')step(-1);else if(e.key==='ArrowRight')step(1);else if(e.key===' '){e.preventDefault();$('#playBtn').click()}});
+
+/* ---------- report ---------- */
+function showReport(c){
+  const R=rules(c.m,c.view);
+  $('#headline').textContent=`Tempo ${c.m.ratio.toFixed(1)}:1 · ${c.m.back.toFixed(2)} s back, ${c.m.down.toFixed(2)} s down`;
+  $('#score').innerHTML=R.map(r=>`<div class="m" data-g="${r.g}"><div class="l">${r.l}</div><div class="num">${r.f(r.v)}</div><div class="r">${r.r}</div></div>`).join('');
+  const g=R.filter(r=>r.g==='good').map(r=>r.good),w=R.filter(r=>r.g==='bad'||r.g==='ok').map(r=>r.bad);
+  $('#good').innerHTML=(g.length?g:['Nothing stood out yet. Keep swinging.']).map(x=>`<li>${x}</li>`).join('');
+  $('#work').innerHTML=(w.length?w:['Nothing flagged on this swing. Nice.']).map(x=>`<li>${x}</li>`).join('');
+}
+
+/* ---------- session ---------- */
+let hstore=store.get('session',[]);
+function renderHist(){
+  const rows=hstore.slice(-30).reverse();
+  $('#hist').innerHTML=rows.length?rows.map(r=>`<tr data-id="${r.id}" class="${cur&&cur.id===r.id?'sel':''}"><td>#${r.n}${clips.some(c=>c.id===r.id)?' ▶':''}</td><td>${r.back.toFixed(2)} s</td><td>${r.down.toFixed(2)} s</td><td><b>${r.ratio.toFixed(1)}:1</b></td><td>${r.head!=null?r.head.toFixed(1)+' in':'–'}</td><td>${r.shTurn!=null?Math.round(r.shTurn)+'°':'–'}</td></tr>`).join(''):'<tr><td colspan="6" class="note">No swings yet this session.</td></tr>';
+  drawChart();
+}
+$('#hist').onclick=e=>{const tr=e.target.closest('tr[data-id]');if(!tr)return;const c=clips.find(x=>x.id===+tr.dataset.id);if(c)loadClip(c);else status('That swing\'s video is no longer in memory; only its numbers are kept.')};
+$('#clrBtn').onclick=()=>{hstore=[];store.set('session',[]);renderHist()};
+const chart=$('#chart');
+function drawChart(){
+  const W=chart.clientWidth,H=chart.clientHeight;if(!W)return;const d=hstore.slice(-30);
+  const pl=34,pr=10,pt=10,pb=22,lo=1.5,hi=5,y=v=>pt+(1-(Math.min(hi,Math.max(lo,v))-lo)/(hi-lo))*(H-pt-pb);
+  const x=i=>pl+(d.length<2?(W-pl-pr)/2:i*(W-pl-pr)/(d.length-1));
+  let s=`<rect x="${pl}" y="${y(3.3)}" width="${W-pl-pr}" height="${y(2.7)-y(3.3)}" fill="var(--good)" opacity=".14"/>`;
+  for(const v of[2,3,4,5])s+=`<text x="${pl-6}" y="${y(v)+4}" text-anchor="end" font-size="12" fill="var(--mute)">${v}:1</text><line x1="${pl}" x2="${W-pr}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/>`;
+  s+=`<line x1="${pl}" x2="${W-pr}" y1="${y(3)}" y2="${y(3)}" stroke="var(--good)" stroke-dasharray="5 4"/>`;
+  if(W>420)s+=`<text x="${W-pr}" y="${y(3.3)-4}" text-anchor="end" font-size="12" fill="var(--good)">Tour window 2.7–3.3</text>`;
+  if(d.length){s+=`<polyline fill="none" stroke="var(--ink)" stroke-width="1.5" opacity=".5" points="${d.map((r,i)=>x(i)+','+y(r.ratio)).join(' ')}"/>`;
+    s+=d.map((r,i)=>`<circle cx="${x(i)}" cy="${y(r.ratio)}" r="5" fill="${r.ratio>=2.7&&r.ratio<=3.3?'var(--good)':r.ratio>=2.4&&r.ratio<=3.7?'var(--ok)':'var(--bad)'}"><title>Swing ${r.n}: ${r.ratio.toFixed(2)}:1</title></circle>`).join('')}
+  else s+=`<text x="${W/2}" y="${H/2}" text-anchor="middle" fill="var(--mute)" font-size="14">Your tempo for each swing plots here</text>`;
+  chart.innerHTML=s;
+}
+const ro=new ResizeObserver(drawChart);ro.observe(chart);
+syncUI();renderHist();
+window.SwingLab={get model(){return lmk},get clip(){return cur}};
+}
+</script>
+</body>
+</html>
