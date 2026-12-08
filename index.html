@@ -69,6 +69,7 @@ tbody tr{cursor:pointer}
 .note{color:var(--mute);font-size:14px}
 .status{font-size:14px;color:var(--mute)}
 @media(max-width:600px){h1{font-size:30px}.hud .chip{font-size:13px}button,select,.filebtn{padding:8px 10px}}
+.el summary{cursor:pointer;color:var(--mute);font-size:14px;margin-top:6px}
 .coach .say{font-size:clamp(19px,2.2vw,26px);line-height:1.35;margin:10px 0;font-weight:500}
 .match{font-family:"Barlow Condensed";font-size:28px;font-weight:700;padding:0 6px}
 .v-good{color:var(--good);font-weight:600}.v-bad{color:var(--bad);font-weight:600}.v-ok{color:var(--ok);font-weight:600}
@@ -129,6 +130,12 @@ tbody tr{cursor:pointer}
     <div class="bar"><h2 style="margin:0">Coach</h2><select id="refSel" aria-label="Golfer to swing like"><option value="">Pick a golfer…</option></select><span class="note" id="coachRef">no reference loaded</span></div>
     <div class="bar"><span class="match" id="coachMatch" hidden></span><button id="coachVoice">Coach voice</button><button id="voiceTest">Test voice</button><select id="voiceSel" aria-label="Coach voice" style="max-width:220px"></select><label class="filebtn">Load reference<input id="refIn" type="file" accept=".json,application/json"></label><button id="coachReset">New session</button></div>
   </div>
+  <details class="el" id="gBox"><summary>Human-sounding voice (Google Cloud)</summary>
+    <div class="bar" style="margin-top:8px">
+      <input id="gKey" type="password" placeholder="Paste your Google Cloud API key" autocomplete="off" style="font:inherit;min-height:44px;padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);width:min(320px,100%)">
+      <button id="gSave">Connect</button><select id="gVoice" aria-label="Google voice" hidden></select><button id="gTest" hidden>Test</button><button id="gOff" hidden>Disconnect</button>
+    </div>
+    <p class="note" id="gStat">The key is saved only in this browser, never in the code on GitHub. Without it the coach uses your computer's voice.</p></details>
   <p class="say" id="coachSay">Make a swing and I'll compare it to the reference, give you one thing to work on, and tell you on the next swing whether you fixed it.</p>
   <div class="bar" id="coachFocus" hidden><span class="note">Working on:</span><b id="coachFocusTxt"></b></div>
   <div class="scroll"><table id="coachTbl" hidden><thead><tr><th>Checkpoint</th><th>You</th><th id="coachRefCol">Pro</th><th>Verdict</th></tr></thead><tbody></tbody></table></div>
@@ -198,13 +205,13 @@ try{speechSynthesis.onvoiceschanged=fillVoices}catch{}
 function safeVoice(){const v=speechSynthesis.getVoices().filter(x=>/^en/i.test(x.lang)&&!/premium|enhanced|siri|natural|online/i.test(x.name)&&!(S.badVoices||[]).includes(x.name));
   for(const n of['Samantha','Alex','Daniel','Fred','Google US English','Microsoft David'])for(const x of v)if(x.name.includes(n))return x;return v.find(x=>x.localService)||v[0]||null}
 let sayGen=0,lastSay={};
-function say(t,coach,stage=0){try{const gen=++sayGen;speechSynthesis.cancel();speechSynthesis.resume();
+function sayLocal(t,coach,stage=0){try{const gen=++sayGen;speechSynthesis.cancel();speechSynthesis.resume();
   const parts=coach?t.split(/(?<=[.!?])\s+/):[t];
   const v=!coach?null:stage===0?pickVoice():stage===1?safeVoice():null;let started=false,done=false;
   lastSay={voice:v?.name||'browser default',stage,result:'waiting'};
   const fail=why=>{if(started||done||gen!==sayGen)return;done=true;lastSay.result='failed: '+why;speechSynthesis.cancel();
     if(v&&stage===0){S.badVoices=[...new Set([...(S.badVoices||[]),v.name])];if(S.voiceName===v.name)delete S.voiceName;saveS();fillVoices()}
-    if(stage<2&&coach){status(`Voice "${v?.name||'default'}" didn't play (${why}). Trying another…`);say(t,coach,stage+1)}
+    if(stage<2&&coach){status(`Voice "${v?.name||'default'}" didn't play (${why}). Trying another…`);sayLocal(t,coach,stage+1)}
     else status(why==='not-allowed'?'The browser blocked speech until you click the page. Click anywhere once, then press Test voice.':`No voice would play (${why}). Press Test voice and tell Claude what it says.`)};
   // Chrome drops speech queued right after cancel(), so start a moment later.
   setTimeout(()=>{if(gen!==sayGen)return;
@@ -213,7 +220,39 @@ function say(t,coach,stage=0){try{const gen=++sayGen;speechSynthesis.cancel();sp
       if(i===0){u.onstart=()=>{started=true;lastSay.result='played'};u.onerror=e=>{if(!/interrupted|canceled/.test(e.error))fail(e.error)}}
       speechSynthesis.speak(u)});
     setTimeout(()=>fail('no sound started'),2500)},60)}catch(e){status('Speech error: '+e.message)}}
-function testVoice(){const n=speechSynthesis.getVoices().length;say("Alright, kid. Can you hear me?",true);
+/* ---------- Google Cloud voice (optional) ---------- */
+// Key lives only in this browser's localStorage. Free tier: 1M characters a month on Chirp 3 HD voices.
+const GV={key:store.get('gKey',''),voice:store.get('gVoice','en-US-Chirp3-HD-Algenib'),cache:new Map(),audio:null};
+const G_API='https://texttospeech.googleapis.com/v1/';
+const G_PICKS=['Algenib','Charon','Orus','Rasalgethi','Iapetus','Sadaltager','Schedar','Enceladus','Alnilam','Fenrir'];
+const G_DESC={Algenib:'gravelly',Charon:'deep, steady',Orus:'firm',Rasalgethi:'warm',Iapetus:'clear',Sadaltager:'knowing',Schedar:'even',Enceladus:'breathy',Alnilam:'firm',Fenrir:'lively'};
+function gUsage(n){const k='gChars.'+new Date().toISOString().slice(0,7),u=store.get(k,0)+(n||0);if(n)store.set(k,u);return u}
+async function gSetup(){
+  const on=!!GV.key;$('#gKey').value=on?'••••••••••••':'';$('#gKey').disabled=on;$('#gSave').hidden=on;['#gVoice','#gTest','#gOff'].forEach(q=>$(q).hidden=!on);
+  if(!on)return;
+  try{const r=await fetch(`${G_API}voices?languageCode=en-US&key=${encodeURIComponent(GV.key)}`);
+    if(!r.ok){const j=await r.json().catch(()=>({}));throw new Error(j.error?.message||('error '+r.status))}
+    const all=((await r.json()).voices||[]).filter(v=>v.ssmlGender==='MALE'&&/Chirp3-HD|Neural2|Studio|Wavenet/.test(v.name));
+    const rank=v=>{const short=v.name.split('-').pop(),i=G_PICKS.indexOf(short);return(/Chirp3-HD/.test(v.name)?0:100)+(i<0?50:i)};
+    all.sort((a,b)=>rank(a)-rank(b)||a.name.localeCompare(b.name));
+    if(!all.find(v=>v.name===GV.voice))GV.voice=all[0]?.name||GV.voice;store.set('gVoice',GV.voice);
+    $('#gVoice').innerHTML=all.map(v=>{const short=v.name.replace('en-US-','');const d=G_DESC[v.name.split('-').pop()];return`<option value="${v.name}"${v.name===GV.voice?' selected':''}>${short}${d&&/Chirp3/.test(v.name)?' ('+d+')':''}</option>`}).join('');
+    $('#gStat').textContent=`Connected. About ${gUsage().toLocaleString()} of 1,000,000 free characters used this month on this computer. Repeated lines are reused for free.`;
+  }catch(e){$('#gStat').textContent='Could not connect: '+e.message+' Check the key and that the Cloud Text-to-Speech API is enabled.'}}
+async function gSpeak(t){
+  if(GV.audio){GV.audio.pause();GV.audio=null}
+  let url=GV.cache.get(GV.voice+'|'+t);
+  if(!url){const chirp=/Chirp/.test(GV.voice);
+    const body={input:{text:t},voice:{languageCode:'en-US',name:GV.voice},audioConfig:{audioEncoding:'MP3',speakingRate:.93,...(chirp?{}:{pitch:-3})}};
+    const r=await fetch(`${G_API}text:synthesize?key=${encodeURIComponent(GV.key)}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error?.message||('error '+r.status));
+    url='data:audio/mpeg;base64,'+j.audioContent;GV.cache.set(GV.voice+'|'+t,url);gUsage(t.length)}
+  GV.audio=new Audio(url);await GV.audio.play()}
+function say(t,coach){
+  if(coach&&GV.key){try{speechSynthesis.cancel()}catch{}
+    gSpeak(t).catch(e=>{$('#gStat').textContent=`Google voice failed (${e.message}), so I used your computer's voice.`;sayLocal(t,coach)});return}
+  sayLocal(t,coach)}
+function testVoice(){if(GV.key){say("Alright, kid. Can you hear me?",true);return}const n=speechSynthesis.getVoices().length;say("Alright, kid. Can you hear me?",true);
   setTimeout(()=>status(`Voice test: ${n} voices found · tried "${lastSay.voice}" · ${lastSay.result}${S.badVoices?.length?' · skipped: '+S.badVoices.join(', '):''}`),3400)}
 
 /* ---------- model ---------- */
@@ -591,6 +630,11 @@ if(/^https?:$/.test(location.protocol))fetch('references/index.json').then(r=>r.
 $('#refIn').onchange=async e=>{const f=e.target.files[0];if(!f)return;e.target.value='';try{setRef(JSON.parse(await f.text()),'loaded')}catch{status('Could not read that reference file.')}};
 fillVoices();$('#voiceSel').onchange=e=>{S.voiceName=e.target.value;S.badVoices=(S.badVoices||[]).filter(n=>n!==S.voiceName);saveS();say(pick(["Alright, kid. Let's see what you've got.","Been teaching this game forty years. Show me a swing."]),true)};
 $('#voiceTest').onclick=testVoice;
+$('#gSave').onclick=()=>{const k=$('#gKey').value.trim();if(!k)return;GV.key=k;store.set('gKey',k);gSetup().then(()=>say("Alright, kid. Now you can hear me proper. Let's see a swing.",true))};
+$('#gOff').onclick=()=>{GV.key='';store.set('gKey','');GV.cache.clear();gSetup();$('#gStat').textContent="Disconnected. Using your computer's voice."};
+$('#gVoice').onchange=e=>{GV.voice=e.target.value;store.set('gVoice',GV.voice);say("Been teaching this game forty years. Show me a swing.",true)};
+$('#gTest').onclick=()=>say("Alright, listen here. Your weight's stuck on your back foot. Think of skipping a stone: step toward the target, then throw.",true);
+gSetup();
 $('#coachVoice').onclick=()=>{S.coach=!S.coach;saveS();syncUI();if(S.coach)say("Alright, kid. I'm watching. Hit one.",true)};
 
 // Same features as build_reference.py, from image landmarks (x scaled by aspect so angles are true).
