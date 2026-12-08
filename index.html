@@ -126,7 +126,7 @@ tbody tr{cursor:pointer}
 
 <section class="card coach" style="margin-top:14px" aria-label="Coach">
   <div class="bar" style="justify-content:space-between">
-    <h2>Coach <span class="note" id="coachRef">· no reference loaded</span></h2>
+    <div class="bar"><h2 style="margin:0">Coach</h2><select id="refSel" aria-label="Golfer to swing like"><option value="">Pick a golfer…</option></select><span class="note" id="coachRef">no reference loaded</span></div>
     <div class="bar"><span class="match" id="coachMatch" hidden></span><button id="coachVoice">Coach voice</button><label class="filebtn">Load reference<input id="refIn" type="file" accept=".json,application/json"></label><button id="coachReset">New session</button></div>
   </div>
   <p class="say" id="coachSay">Make a swing and I'll compare it to the reference, give you one thing to work on, and tell you on the next swing whether you fixed it.</p>
@@ -508,16 +508,38 @@ document.addEventListener('keydown',e=>{if(e.target.closest('input,select,button
 // Compares each swing with a pro reference built by ml/build_reference.py (same features, same landmarks),
 // keeps one thing to work on, and on the next swing says whether it was fixed and what else slipped.
 const EV=['address','toe_up','mid_backswing','top','mid_downswing','impact','mid_follow_through','finish'];
-let REF=store.get('reference',null);
-function setRef(r,src){
-  if(!r||!r.at_events||!r.player){status('That file is not a Swing Lab reference.');return}
-  REF=r;store.set('reference',r);
-  const name=r.player.toLowerCase().replace(/\b\w/g,c=>c.toUpperCase());
-  $('#coachRef').textContent=`· comparing to ${name}, ${r.view}, ${r.swings_used.length} swing${r.swings_used.length===1?"":"s"}${src?' ('+src+')':''}`;
-  $('#coachRefCol').textContent=name.split(' ').at(-1);
+// Reference library: every reference you've loaded is kept in this browser; the site's references/ folder adds more.
+let coachMem=store.get('coach',{n:0,focus:null,last:{}});
+const refKey=r=>`${r.player}|${r.view}`;
+const nice=p=>p.toLowerCase().replace(/\b\w/g,c=>c.toUpperCase());
+let LIB=store.get('refLib',{});{const old=store.get('reference',null);if(old&&old.player){LIB[refKey(old)]=old;store.set('refLib',LIB);store.set('reference',null)}}
+const SITE={};  // key -> file, for references on the site not loaded yet
+let REF=null;
+function fillRefSel(){
+  const keys=[...new Set([...Object.keys(LIB),...Object.keys(SITE)])].sort();
+  $('#refSel').innerHTML='<option value="">Pick a golfer…</option>'+keys.map(k=>{const[pl,v]=k.split('|');return`<option value="${k}"${REF&&refKey(REF)===k?' selected':''}>${nice(pl)} (${v})</option>`}).join('');
 }
-if(REF)setRef(REF,'saved');
-else if(/^https?:$/.test(location.protocol))fetch('references/fred_couples_face-on.json').then(r=>r.ok?r.json():null).then(r=>{if(r&&!REF)setRef(r,'from site')}).catch(()=>{});
+function setRef(r,src,quiet){
+  if(!r||!r.at_events||!r.player){status('That file is not a Swing Lab reference.');return}
+  const changed=REF&&refKey(REF)!==refKey(r);
+  REF=r;LIB[refKey(r)]=r;store.set('refLib',LIB);store.set('refSel',refKey(r));
+  $('#coachRef').textContent=`${r.view}, built from ${r.swings_used.length} swing${r.swings_used.length===1?'':'s'}${src?' ('+src+')':''}`;
+  $('#coachRefCol').textContent=nice(r.player).split(' ').at(-1);
+  fillRefSel();
+  if(changed){coachMem={n:0,focus:null,last:{}};store.set('coach',coachMem);$('#coachFocus').hidden=true;$('#coachTbl').hidden=true;$('#coachMatch').hidden=true;
+    $('#coachSay').textContent=`Okay, let's work toward ${nice(r.player)}'s swing. Hit one and I'll tell you what I see.`}
+}
+async function selectRef(k){
+  if(!k)return;
+  if(LIB[k])return setRef(LIB[k],'saved');
+  try{const r=await(await fetch('references/'+SITE[k])).json();setRef(r,'from site')}catch{status('Could not load that reference from the site.')}
+}
+$('#refSel').onchange=e=>selectRef(e.target.value);
+{const k=store.get('refSel',null);if(k&&LIB[k])setRef(LIB[k],'saved');else{const f=Object.values(LIB)[0];if(f)setRef(f,'saved')}fillRefSel()}
+if(/^https?:$/.test(location.protocol))fetch('references/index.json').then(r=>r.ok?r.json():[]).then(async list=>{
+  for(const it of list){try{const h=await fetch('references/'+it.file,{method:'HEAD'});if(h.ok)SITE[`${it.player}|${it.view}`]=it.file}catch{}}
+  fillRefSel();if(!REF){const k=Object.keys(SITE).find(k=>k.startsWith('FRED COUPLES'))||Object.keys(SITE)[0];if(k)selectRef(k)}
+}).catch(()=>{});
 $('#refIn').onchange=async e=>{const f=e.target.files[0];if(!f)return;e.target.value='';try{setRef(JSON.parse(await f.text()),'loaded')}catch{status('Could not read that reference file.')}};
 $('#coachVoice').onclick=()=>{S.coach=!S.coach;saveS();syncUI();if(S.coach)say("Alright, I'm with you. Hit one and I'll tell you what I see.",true)};
 
@@ -561,7 +583,6 @@ const CHECKS=[
 ];
 const NICE={hipImp:'Great move to your lead side, right where {pro} gets to.',spineImp:'Nice, you stayed behind the ball at impact.',headTop:'Head stayed nicely centered going back.',swayTop:'Good, you turned back without swaying.',handsTop:'Backswing length is right where it should be.',armImp:'Lead arm stayed long through the ball.'};
 
-let coachMem=store.get('coach',{n:0,focus:null,last:{}});
 $('#coachReset').onclick=()=>{coachMem={n:0,focus:null,last:{}};store.set('coach',coachMem);$('#coachSay').textContent="Fresh start. Hit one and I'll take a look.";$('#coachFocus').hidden=true;$('#coachTbl').hidden=true;$('#coachMatch').hidden=true};
 const pick=a=>a[Math.floor(Math.random()*a.length)];
 const cap=t=>t[0].toUpperCase()+t.slice(1);
