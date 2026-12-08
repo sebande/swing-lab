@@ -755,7 +755,9 @@ async function selectRef(k){
 $('#refSel').onchange=e=>selectRef(e.target.value);
 {const k=store.get('refSel',null);if(k&&LIB[k])setRef(LIB[k],'saved');else{const f=Object.values(LIB)[0];if(f)setRef(f,'saved')}fillRefSel()}
 if(/^https?:$/.test(location.protocol))fetch('references/index.json').then(r=>r.ok?r.json():[]).then(async list=>{
-  for(const it of list){try{const h=await fetch('references/'+it.file,{method:'HEAD'});if(h.ok)SITE[`${it.player}|${it.view}`]=it.file}catch{}}
+  // The site's copy wins over one saved earlier in this browser, so rebuilt references show up after a reload.
+  for(const it of list){const k=`${it.player}|${it.view}`;try{const r=await fetch('references/'+it.file,{cache:'no-cache'});if(!r.ok)continue;SITE[k]=it.file;
+    const j=await r.json();if(j?.at_events&&JSON.stringify(j)!==JSON.stringify(LIB[k])){LIB[k]=j;store.set('refLib',LIB);if(REF&&refKey(REF)===k)setRef(j,'from site')}}catch{}}
   fillRefSel();if(!REF){const k=Object.keys(SITE).find(k=>k.startsWith('FRED COUPLES'))||Object.keys(SITE)[0];if(k)selectRef(k)}
 }).catch(()=>{});
 $('#refIn').onchange=async e=>{const f=e.target.files[0];if(!f)return;e.target.value='';try{setRef(JSON.parse(await f.text()),'loaded')}catch{status('Could not read that reference file.')}};
