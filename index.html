@@ -72,6 +72,8 @@ tbody tr{cursor:pointer}
 .el summary{cursor:pointer;color:var(--mute);font-size:14px;margin-top:6px}
 .coach .say{font-size:clamp(19px,2.2vw,26px);line-height:1.35;margin:10px 0;font-weight:500}
 .match{font-family:"Barlow Condensed";font-size:28px;font-weight:700;padding:0 6px}
+.pos{margin:8px 0 0;font-size:16px}.pos b{font-family:"Barlow Condensed";font-size:20px}
+.mk.minor{font-size:0}.mk.minor::after{height:8px;opacity:.7}
 .v-good{color:var(--good);font-weight:600}.v-bad{color:var(--bad);font-weight:600}.v-ok{color:var(--ok);font-weight:600}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
@@ -122,6 +124,17 @@ tbody tr{cursor:pointer}
       <button id="prevF" aria-label="Previous frame">◀ Frame</button><button id="nextF" aria-label="Next frame">Frame ▶</button>
       <div class="seg" role="group" aria-label="Jump to"><button data-jump="addr">Takeaway</button><button data-jump="top">Top</button><button data-jump="imp">Impact</button></div>
     </div>
+    <div class="bar" style="margin-top:8px">
+      <button id="prevPos" aria-label="Previous swing position">◀ Position</button><button id="nextPos" aria-label="Next swing position">Position ▶</button>
+      <button id="stopBtn" title="Pause for a moment at each of the 8 swing positions">Stop at positions</button>
+      <button id="ghostBtn" title="Draw the pro's average body position over your replay">Pro ghost</button>
+      <button id="proBtn" title="Show the pro next to your replay, synced to your swing">Pro side by side</button>
+    </div>
+    <p class="pos" id="posTxt" hidden></p>
+    <details class="el"><summary>Pro video next to your swing</summary>
+      <p class="note">The pro's own GolfDB clips stay on your computer (they can't be put on the website). Add them once from <code>ml/external/golfdb/data/videos_160</code> and this browser keeps them. <span id="proNeed"></span></p>
+      <div class="bar"><label class="filebtn">Add pro clips<input id="proIn" type="file" accept="video/mp4,video/*" multiple></label><select id="proSel" aria-label="Pro clip" hidden></select></div>
+    </details>
   </section>
 </div>
 
@@ -173,7 +186,7 @@ const VER='1.2.3', CDN=`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${V
 const GCS='https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task';
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const store={get(k,d){try{const v=localStorage.getItem('swinglab.'+k);return v==null?d:JSON.parse(v)}catch{return d}},set(k,v){try{localStorage.setItem('swinglab.'+k,JSON.stringify(v))}catch{}}};
-const S=Object.assign({view:'face',hand:'R',mirror:true,speak:false,debug:true,coach:true,gesture:true},store.get('settings',{}));
+const S=Object.assign({view:'face',hand:'R',mirror:true,speak:false,debug:true,coach:true,gesture:true,ghost:true,proSide:true,stopPos:true},store.get('settings',{}));
 const saveS=()=>store.set('settings',S);
 const status=t=>$('#status').textContent=t;
 
@@ -182,10 +195,11 @@ function syncUI(){
   $$('[data-view]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.view===S.view));
   $$('[data-hand]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.hand===S.hand));
   $('#mirBtn').setAttribute('aria-pressed',S.mirror);$('#armBtn').setAttribute('aria-pressed',!!S.gesture);$('#dbgBtn').setAttribute('aria-pressed',!!S.debug);$("#dbgBox").hidden=!S.debug;$('#spkBtn').setAttribute('aria-pressed',S.speak);$('#coachVoice')?.setAttribute('aria-pressed',S.coach);
+  $('#ghostBtn')?.setAttribute('aria-pressed',!!S.ghost);$('#proBtn')?.setAttribute('aria-pressed',!!S.proSide);$('#stopBtn')?.setAttribute('aria-pressed',!!S.stopPos);
   $('#live').classList.toggle('mirror',S.mirror);$('#rep').classList.toggle('mirror',S.mirror);
 }
 $$('[data-view]').forEach(b=>b.onclick=()=>{S.view=b.dataset.view;saveS();syncUI();if(cur)showReport(cur)});
-$$('[data-hand]').forEach(b=>b.onclick=()=>{S.hand=b.dataset.hand;saveS();syncUI();if(cur)showReport(cur)});
+$$('[data-hand]').forEach(b=>b.onclick=()=>{S.hand=b.dataset.hand;saveS();syncUI();if(cur){showReport(cur);drawRep()}});
 $('#armBtn').onclick=()=>{S.gesture=!S.gesture;saveS();syncUI();if(D){D.armed=!S.gesture;chip(S.gesture?'idle':'ready',S.gesture?ARM_TXT:READY)}};
 $('#dbgBtn').onclick=()=>{S.debug=!S.debug;saveS();syncUI()};
 $('#mirBtn').onclick=()=>{S.mirror=!S.mirror;saveS();syncUI()};
@@ -557,16 +571,22 @@ function tipFor(m,view){const b=rules(m,view).find(r=>r.g==='bad');return b?b.ba
 const rep=$('#rep'),rctx=rep.getContext('2d');let clips=[],cur=null,ph=0,spd=.5,playing=true,lastRaf=0;
 function loadClip(c){
   cur=c;ph=0;playing=true;$('#playBtn').textContent='Pause';$('#repEmpty').hidden=true;
-  const f0=c.frames[0].c;rep.width=f0.width*2;rep.height=f0.height*2;rep.parentElement.style.aspectRatio=`${f0.width}/${f0.height}`;
-  const d=dur(),mk=(cls,t,l)=>`<span class="mk ${cls}" style="left:${(t-c.frames[0].t)/d*100}%">${l}</span>`;
+  hold=null;sizeRep();marks();showReport(c);renderHist();posTxt(null);
+}
+// Canvas holds your frame, plus a square pro panel on the right when side by side is on.
+const proOn=()=>!!(S.proSide&&REF?.skeleton);
+function sizeRep(){if(!cur)return;const f0=cur.frames[0].c,W=f0.width*2,H=f0.height*2;rep.width=W+(proOn()?H:0);rep.height=H;rep.parentElement.style.aspectRatio=`${rep.width}/${rep.height}`;drawRep()}
+function marks(){
+  const c=cur;if(!c)return;const d=dur(),pos=posFor(c),mk=(cls,t,l,title)=>`<span class="mk ${cls}" title="${title||l}" style="left:${(t-c.frames[0].t)/d*100}%">${l}</span>`;
   $('#tl').querySelectorAll('.mk').forEach(e=>e.remove());
-  $('#tl').insertAdjacentHTML('afterbegin',mk('addr',c.take,'Takeaway')+mk('top',c.top,'Top')+mk('imp',c.imp,'Impact'));
-  showReport(c);renderHist();
+  if(!pos){$('#tl').insertAdjacentHTML('afterbegin',mk('addr',c.take,'Takeaway')+mk('top',c.top,'Top')+mk('imp',c.imp,'Impact'));return}
+  const cls=['addr','minor','minor','top','minor','imp','minor','addr'],lab=['Address','','','Top','','Impact','','Finish'];
+  $('#tl').insertAdjacentHTML('afterbegin',pos.map((t,i)=>mk(cls[i],t,lab[i]||'.',POS_NAME[i])).join(''));
 }
 const dur=()=>cur.frames.at(-1).t-cur.frames[0].t||1;
 function frameAt(t){const fr=cur.frames;let lo=0,hi=fr.length-1;while(lo<hi){const m=(lo+hi+1)>>1;if(fr[m].t<=t)lo=m;else hi=m-1}return lo}
 function drawRep(){
-  if(!cur)return;const fr=cur.frames,t=fr[0].t+ph,i=frameAt(t),f=fr[i],W=rep.width,H=rep.height;
+  if(!cur)return;const fr=cur.frames,t=fr[0].t+ph,i=frameAt(t),f=fr[i],H=rep.height,W=rep.width-(proOn()?H:0);
   rctx.drawImage(f.c,0,0,W,H);
   const A=nearest(fr,cur.take-120);
   if(A.lm){rctx.save();rctx.setLineDash([8,8]);rctx.strokeStyle='rgba(255,255,255,.75)';rctx.lineWidth=2;
@@ -574,22 +594,132 @@ function drawRep(){
     const s=mid(A.lm[11],A.lm[12]),h=mid(A.lm[23],A.lm[24]);const dx=s.x-h.x,dy=s.y-h.y;rctx.beginPath();rctx.moveTo((h.x-dx*.3)*W,(h.y-dy*.3)*H);rctx.lineTo((s.x+dx*.5)*W,(s.y+dy*.5)*H);rctx.stroke();rctx.restore()}
   drawTrail(rctx,fr.slice(0,i+1).filter(g=>g.lm&&g.t>=cur.take).map(g=>({...hands(g.lm),t:g.t})),W,H,cur.top);
   drawPose(rctx,f.lm,W,H);
+  const pos=posFor(cur);
+  if(pos){const u=phaseAt(t,pos);
+    if(S.ghost)drawGhostOn(rctx,u,A,W,H);
+    if(proOn())drawProPanel(rctx,u,t,pos,W,H)}
   $('#scrub').value=Math.round(ph/dur()*1000);
 }
+let hold=null;  // pause at a swing position: {until, i}
 function loop(ts){
   const dt=lastRaf?ts-lastRaf:0;lastRaf=ts;
-  if(cur&&playing){ph+=dt*spd;if(ph>dur()+300)ph=0;drawRep()}
+  if(cur&&playing){
+    if(hold&&ts<hold.until){}
+    else{if(hold){hold=null}
+      const t0=cur.frames[0].t,before=t0+ph;ph+=dt*spd;if(ph>dur()+300){ph=0;passed=-1}
+      const pos=S.stopPos&&posFor(cur);
+      if(pos){const i=pos.findIndex((p,k)=>k>passed&&p>before-1&&p<=t0+ph);
+        if(i>=0){passed=i;ph=pos[i]-t0;hold={until:ts+2200,i};posTxt(i)}}
+      drawRep()}}
   requestAnimationFrame(loop);
 }
+let passed=-1;
 requestAnimationFrame(loop);
-$('#playBtn').onclick=()=>{playing=!playing;$('#playBtn').textContent=playing?'Pause':'Play'};
-$('#scrub').oninput=e=>{if(!cur)return;playing=false;$('#playBtn').textContent='Play';ph=e.target.value/1000*dur();drawRep()};
+$('#playBtn').onclick=()=>{if(playing&&hold){hold=null;return}playing=!playing;$('#playBtn').textContent=playing?'Pause':'Play'};
+$('#scrub').oninput=e=>{if(!cur)return;playing=false;hold=null;$('#playBtn').textContent='Play';ph=e.target.value/1000*dur();passed=-1;drawRep();const p=posFor(cur);if(p){const i=p.findIndex(x=>Math.abs(x-cur.frames[0].t-ph)<40);posTxt(i<0?null:i)}};
 $$('[data-spd]').forEach(b=>b.onclick=()=>{spd=+b.dataset.spd;$$('[data-spd]').forEach(x=>x.setAttribute('aria-pressed',x===b))});
 $('[data-spd=".5"]').setAttribute('aria-pressed',true);
 function step(d){if(!cur)return;playing=false;$('#playBtn').textContent='Play';const fr=cur.frames,i=Math.max(0,Math.min(fr.length-1,frameAt(fr[0].t+ph)+d));ph=fr[i].t-fr[0].t;drawRep()}
 $('#prevF').onclick=()=>step(-1);$('#nextF').onclick=()=>step(1);
 $$('[data-jump]').forEach(b=>b.onclick=()=>{if(!cur)return;playing=false;$('#playBtn').textContent='Play';ph={addr:cur.take,top:cur.top,imp:cur.imp}[b.dataset.jump]-cur.frames[0].t;drawRep()});
-document.addEventListener('keydown',e=>{if(e.target.closest('input,select,button')&&e.key===' ')return;if(e.key==='ArrowLeft')step(-1);else if(e.key==='ArrowRight')step(1);else if(e.key===' '){e.preventDefault();$('#playBtn').click()}});
+function jumpPos(d){if(!cur)return;const pos=posFor(cur);if(!pos){status('Pick a golfer with a rebuilt reference to step through the 8 positions.');return}
+  playing=false;hold=null;$('#playBtn').textContent='Play';const t=cur.frames[0].t+ph;
+  let i=d>0?pos.findIndex(p=>p>t+5):pos.map((p,k)=>p<t-5?k:-1).filter(k=>k>=0).pop();if(i==null||i<0)i=d>0?0:7;
+  ph=pos[i]-cur.frames[0].t;passed=i;drawRep();posTxt(i)}
+$('#prevPos').onclick=()=>jumpPos(-1);$('#nextPos').onclick=()=>jumpPos(1);
+$('#ghostBtn').onclick=()=>{S.ghost=!S.ghost;saveS();syncUI();drawRep()};
+$('#proBtn').onclick=()=>{S.proSide=!S.proSide;saveS();syncUI();sizeRep()};
+$('#stopBtn').onclick=()=>{S.stopPos=!S.stopPos;saveS();syncUI();hold=null};
+document.addEventListener('keydown',e=>{if(e.target.closest('input,select,button')&&e.key===' ')return;if(e.key==='ArrowLeft')(e.shiftKey?jumpPos(-1):step(-1));else if(e.key==='ArrowRight')(e.shiftKey?jumpPos(1):step(1));else if(e.key===' '){e.preventDefault();$('#playBtn').click()}});
+
+/* ---------- 8 swing positions, pro ghost and pro clip ---------- */
+// GolfDB's 8 positions. Your takeaway/top/impact come from the detector; the in-between positions are
+// found where your hands reach the same share of their rise (or drop) as the pro's do at that position.
+const POS_NAME=['Address','Toe-up','Lead arm parallel (backswing)','Top','Lead arm parallel (downswing)','Impact','Follow-through','Finish'];
+const GJ=[0,11,12,13,14,15,16,23,24,25,26,27,28];
+const GBONES=[[1,2],[1,3],[3,5],[2,4],[4,6],[1,7],[2,8],[7,8],[7,9],[9,11],[8,10],[10,12]];
+function posFor(c){
+  if(!REF?.skeleton)return null;const key=refKey(REF)+'|'+S.hand;if(c._posKey===key)return c.pos;
+  const fr=c.frames.filter(f=>f.lm),asp=c.aspect;if(fr.length<8)return null;
+  const A=nearest(c.frames,c.take-120);if(!A.lm)return null;
+  const P2=(lm,i)=>({x:lm[i].x*asp,y:lm[i].y});
+  const hip0=mid(P2(A.lm,23),P2(A.lm,24)),T=dist(mid(P2(A.lm,11),P2(A.lm,12)),hip0)||.2;
+  const hh=f=>(mid(P2(f.lm,23),P2(f.lm,24)).y-mid(P2(f.lm,15),P2(f.lm,16)).y)/T;
+  const at=t=>hh(nearest(fr,t));
+  // finish: the first moment after impact that the hands come to rest (else their highest point)
+  const after=fr.filter(f=>f.t>c.imp+150),hp=f=>mid(P2(f.lm,15),P2(f.lm,16));
+  let fin=null;for(let i=0;i<after.length&&fin==null;i++){const w=after.filter(g=>g.t>=after[i].t&&g.t<=after[i].t+150);
+    if(w.length>=3&&w.at(-1).t-after[i].t>=100&&Math.max(...w.map(g=>dist(hp(g),hp(after[i]))))<.06*T)fin=after[i].t}
+  if(fin==null)fin=after.length?after.reduce((a,b)=>hh(b)>hh(a)?b:a).t:c.imp+600;
+  const m=REF.at_events.hands_height.mean,cl=(v,d)=>isFinite(v)?Math.min(.95,Math.max(.05,v)):d;
+  const fr1=cl((m[1]-m[0])/(m[3]-m[0]),.2),fr2=cl((m[2]-m[0])/(m[3]-m[0]),.55),fr4=cl((m[3]-m[4])/(m[3]-m[5]),.45),fr6=cl((m[6]-m[5])/(m[7]-m[5]),.5);
+  // first time between a and b that the hands have covered share k of the way from height at a to height at b
+  const cross=(a,b,k)=>{const ya=at(a),yb=at(b),goal=ya+k*(yb-ya),seg=fr.filter(f=>f.t>=a&&f.t<=b);
+    for(let i=1;i<seg.length;i++){const p=hh(seg[i-1]),q=hh(seg[i]);if((q-goal)*(yb-ya)>=0){const w=(goal-p)/((q-p)||1e-6);return seg[i-1].t+Math.min(1,Math.max(0,w))*(seg[i].t-seg[i-1].t)}}
+    return a+k*(b-a)};
+  const pos=[A.t,cross(A.t,c.top,fr1),cross(A.t,c.top,fr2),c.top,cross(c.top,c.imp,fr4),c.imp,cross(c.imp,fin,fr6),fin];
+  for(let i=1;i<8;i++)pos[i]=Math.max(pos[i],pos[i-1]+1);
+  c.pos=pos;c._posKey=key;return pos}
+function phaseAt(t,pos){if(t<=pos[0])return 0;if(t>=pos[7])return 7;let i=0;while(i<6&&t>=pos[i+1])i++;return i+(t-pos[i])/((pos[i+1]-pos[i])||1)}
+function proPose(u){
+  const F=REF.skeleton.frames,n=REF.skeleton.samples_per_phase;u=Math.min(7,Math.max(0,u));
+  const i=Math.min(6,Math.floor(u)),s=(u-i)*(n-1),k=Math.min(n-1,Math.floor(s)),w=s-k,a=F[i*n+k],b=F[i*n+Math.min(n-1,k+1)];
+  return a.map((p,j)=>p&&b[j]&&p[0]!=null&&b[j][0]!=null?[p[0]+(b[j][0]-p[0])*w,p[1]+(b[j][1]-p[1])*w]:null)}
+// g: pro joints in torso units (right-handed); place them at (ox,oy) with torso length T pixels. Lefties see the pro mirrored.
+function drawGhost(c,g,ox,oy,T,color,alpha){
+  const sx=S.hand==='L'?-1:1,P=g.map(p=>p&&{x:ox+sx*p[0]*T,y:oy+p[1]*T});
+  c.save();c.globalAlpha=alpha;c.lineCap='round';c.strokeStyle=color;c.fillStyle=color;c.lineWidth=Math.max(5,T/9);
+  for(const[a,b]of GBONES){if(!P[a]||!P[b])continue;c.beginPath();c.moveTo(P[a].x,P[a].y);c.lineTo(P[b].x,P[b].y);c.stroke()}
+  if(P[0]){c.beginPath();c.arc(P[0].x,P[0].y,T*.17,0,7);c.fill()}
+  // weight line: straight down from the pro's hip centre
+  if(P[7]&&P[8]){const hx=(P[7].x+P[8].x)/2,hy=(P[7].y+P[8].y)/2;c.setLineDash([6,6]);c.lineWidth=2;c.beginPath();c.moveTo(hx,hy);c.lineTo(hx,hy+T*2.2);c.stroke()}
+  c.restore()}
+function drawGhostOn(c,u,A,W,H){
+  if(!A?.lm)return;const lm=A.lm,hx=(lm[23].x+lm[24].x)/2*W,hy=(lm[23].y+lm[24].y)/2*H,sx=(lm[11].x+lm[12].x)/2*W,sy=(lm[11].y+lm[12].y)/2*H;
+  drawGhost(c,proPose(u),hx,hy,Math.hypot(sx-hx,sy-hy),'#ff5fd2',.55)}
+const pv=document.createElement('video');pv.muted=true;pv.playsInline=true;pv.preload='auto';let proClip=null;
+pv.onseeked=()=>{if(cur&&!playing)drawRep()};
+function drawProPanel(c,u,t,pos,W,H){
+  c.save();c.fillStyle='#07110c';c.fillRect(W,0,H,H);c.beginPath();c.rect(W,0,H,H);c.clip();
+  if(proClip&&pv.readyState>=2){
+    const e=proClip.events,fps=proClip.fps;let f;
+    if(t<pos[0])f=e[0]-(pos[0]-t)/1000*fps;else if(t>pos[7])f=e[7]+(t-pos[7])/1000*fps;else{const i=Math.min(6,Math.floor(u));f=e[i]+(u-i)*(e[i+1]-e[i])}
+    const want=Math.max(0,Math.min(pv.duration-.01,(f+.5)/fps));
+    if(!pv.seeking&&Math.abs(pv.currentTime-want)>.4/fps)pv.currentTime=want;
+    // the clip shows the pro as filmed; flip it so they swing the same way you do
+    const raw=proClip.mirrored?'L':'R',flip=raw!==S.hand;
+    if(flip){c.translate(W+H,0);c.scale(-1,1);c.drawImage(pv,0,0,H,H)}else c.drawImage(pv,W,0,H,H);
+  }else drawGhost(c,proPose(u),W+H/2,H*.56,H*.2,'#ff5fd2',.95);
+  c.restore();
+  c.save();c.fillStyle='rgba(255,255,255,.25)';c.fillRect(W,0,2,H);c.restore()}
+function posTxt(i){
+  const el=$('#posTxt');if(i==null||!cur||!REF){el.hidden=true;return}
+  const pos=posFor(cur);if(!pos){el.hidden=true;return}
+  const fr=cur.frames,A=nearest(fr,cur.take-120);if(!A.lm){el.hidden=true;return}
+  const me=avgFeat(fr,pos[i],cur.aspect,pts(A.lm,cur.aspect)),r=k=>REF.at_events[k].mean[i],pro=nice(REF.player).split(' ').at(-1);
+  const hip=v=>Math.abs(v)<.05?'over the address spot':`${inch(v)} ${v>0?'toward the target':'away from the target'}`;
+  el.hidden=false;
+  el.innerHTML=`<b>${i+1}/8 · ${POS_NAME[i]}</b><br>Hips: you ${hip(me.hip_shift)}, ${pro} ${hip(r('hip_shift'))}. Spine: you ${lean(me.spine_tilt_deg)}, ${pro} ${lean(r('spine_tilt_deg'))}.`}
+// Pro clips: kept in this browser (IndexedDB), never uploaded.
+const idb=()=>new Promise((ok,no)=>{const q=indexedDB.open('swinglab',1);q.onupgradeneeded=()=>q.result.createObjectStore('clips');q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)});
+const idbDo=(mode,fn)=>idb().then(db=>new Promise((ok,no)=>{const tx=db.transaction('clips',mode),q=fn(tx.objectStore('clips'));tx.oncomplete=()=>ok(q.result);tx.onerror=()=>no(tx.error)}));
+async function refreshProClips(){
+  const sel=$('#proSel'),need=$('#proNeed');if(!sel)return;
+  const list=REF?.clips||[];let have=[];try{have=await idbDo('readonly',s=>s.getAllKeys())}catch{}
+  const mine=list.filter(c=>have.includes(c.file));
+  need.textContent=REF?(list.length?`${nice(REF.player)} clips: ${list.map(c=>c.file).join(', ')}.`:'This reference has no clip list yet. Rebuild it with ml/build_reference.py.'):'';
+  sel.hidden=!mine.length;sel.innerHTML=mine.map(c=>`<option value="${c.file}">${c.file}${c.slow_motion?' (slow-mo)':''}</option>`).join('');
+  const keep=mine.find(c=>c.file===store.get('proClip',''))||mine[0];if(keep){sel.value=keep.file;await useProClip(keep)}else{proClip=null;pv.removeAttribute('src')}}
+async function useProClip(meta){
+  try{const blob=await idbDo('readonly',s=>s.get(meta.file));if(!blob)return;if(pv.src)URL.revokeObjectURL(pv.src);pv.src=URL.createObjectURL(blob);proClip=meta;store.set('proClip',meta.file);
+    pv.onloadeddata=()=>{if(cur)drawRep()}}catch(e){status('Could not open that pro clip: '+e.message)}}
+$('#proSel').onchange=e=>{const m=(REF?.clips||[]).find(c=>c.file===e.target.value);if(m)useProClip(m)};
+$('#proIn').onchange=async e=>{const files=[...e.target.files];e.target.value='';let n=0;
+  const known=new Set(Object.values(LIB).flatMap(r=>(r.clips||[]).map(c=>c.file)));
+  for(const f of files){if(!known.has(f.name))continue;await idbDo('readwrite',s=>s.put(f,f.name));n++}
+  status(n?`Saved ${n} pro clip${n===1?'':'s'} in this browser.`:`None of those files match a clip in your references. Pick files like ${[...known].slice(0,3).join(', ')||'434.mp4'} from videos_160.`);
+  refreshProClips()};
+function refChanged(){if(cur){sizeRep();marks();posTxt(null)}refreshProClips()}
 
 /* ---------- coach ---------- */
 // Compares each swing with a pro reference built by ml/build_reference.py (same features, same landmarks),
@@ -615,6 +745,7 @@ function setRef(r,src,quiet){
   fillRefSel();
   if(changed){coachMem={n:0,focus:null,last:{}};store.set('coach',coachMem);$('#coachFocus').hidden=true;$('#coachTbl').hidden=true;$('#coachMatch').hidden=true;
     $('#coachSay').textContent=`Okay, let's work toward ${nice(r.player)}'s swing. Hit one and I'll tell you what I see.`}
+  refChanged();
 }
 async function selectRef(k){
   if(!k)return;
@@ -834,7 +965,7 @@ function drawChart(){
 }
 const ro=new ResizeObserver(drawChart);ro.observe(chart);
 syncUI();renderHist();
-window.SwingLab={get model(){return lmk},get clip(){return cur},coachSwing,setRef,_detect:fr=>detect(fr),get _D(){return D},_reset:m=>{mode=m;resetDetector()}};
+window.SwingLab={get model(){return lmk},get clip(){return cur},coachSwing,setRef,_detect:fr=>detect(fr),get _D(){return D},_reset:m=>{mode=m;resetDetector()},_loadClip:c=>{c.m=metrics(c);clips.unshift(c);loadClip(c)},_posFor:c=>posFor(c),get _ph(){return ph},get _hold(){return hold}};
 }
 </script>
 </body>
