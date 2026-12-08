@@ -2,7 +2,10 @@
 
 For each swing it computes body angles every frame, then averages across the
 player's swings: the value at each of the 8 swing positions (mean and spread),
-a time-normalized curve per phase for later DTW comparison, and tempo.
+a time-normalized curve per phase for later DTW comparison, tempo, and an
+average skeleton through the whole swing (the "pro ghost" the web app draws
+over your replay). It also lists each clip's event frames so the app can play
+your own local copy of the pro's GolfDB clip in sync with your swing.
 
 Usage (from ml/, .venv active):
     python build_reference.py --player "FRED COUPLES" --view face-on --clubs driver fairway
@@ -90,6 +93,28 @@ def features(xy, address):
     }
 
 
+# Joints kept for the pro ghost: nose, shoulders, elbows, wrists, hips, knees, ankles.
+GHOST_JOINTS = [NOSE, L_SH, R_SH, L_EL, R_EL, L_WR, R_WR, L_HIP, R_HIP, L_KN, R_KN, L_AN, R_AN]
+
+
+def ghost(xy, ev):
+    """Skeleton in torso units around the address hip centre, resampled per phase.
+
+    Returns an array (7 phases * SAMPLES_PER_PHASE, joints, 2). y points down,
+    like image coordinates. Clips are square, so x and y share one scale.
+    """
+    hip0 = (xy[ev[0], L_HIP] + xy[ev[0], R_HIP]) / 2
+    sh0 = (xy[ev[0], L_SH] + xy[ev[0], R_SH]) / 2
+    torso = np.linalg.norm(sh0 - hip0) + 1e-9
+    norm = (xy[:, GHOST_JOINTS] - hip0) / torso
+    out = []
+    for i in range(7):
+        seg = norm[ev[i]:ev[i + 1] + 1]
+        out.append(np.stack([np.stack([resample(seg[:, j, k], SAMPLES_PER_PHASE) for k in range(2)], -1)
+                             for j in range(len(GHOST_JOINTS))], 1))
+    return np.concatenate(out)
+
+
 def resample(seg, n):
     if len(seg) < 2:
         return np.full(n, seg[0] if len(seg) else np.nan)
@@ -126,7 +151,7 @@ def main():
 
     at_events = {f: [] for f in FEATURES}
     curves = {f: [] for f in FEATURES}
-    tempos, used = [], []
+    tempos, used, ghosts, clips = [], [], [], []
     for path in files:
         d = np.load(path)
         det = d["detected"]
@@ -144,6 +169,10 @@ def main():
         tempos.append({"backswing_s": back / float(d["fps"]), "downswing_s": down / float(d["fps"]),
                        "ratio": back / max(down, 1), "slow_motion": bool(d["slow"])})
         used.append(os.path.basename(path))
+        ghosts.append(ghost(xy, ev))
+        gid = int(d["golfdb_id"]) if "golfdb_id" in d.files else int(os.path.basename(path).rsplit("_", 1)[1].split(".")[0])
+        clips.append({"file": f"{gid}.mp4", "events": ev.tolist(), "fps": float(d["fps"]),
+                      "mirrored": bool(d["mirrored"]), "slow_motion": bool(d["slow"])})
 
     if not used:
         sys.exit("No usable swings.")
@@ -163,6 +192,13 @@ def main():
             "downswing_s": round(float(np.mean([t["downswing_s"] for t in tempos if not t["slow_motion"]] or [np.nan])), 2),
         },
     }
+    ref["skeleton"] = {
+        "joints": GHOST_JOINTS, "samples_per_phase": SAMPLES_PER_PHASE,
+        "units": "torso lengths from the address hip centre; y down; right-handed",
+        "frames": np.nanmean(ghosts, 0).round(3).tolist(),
+    }
+    # Event frames of each clip in GolfDB's videos_160 folder. Only numbers: the video stays on your computer.
+    ref["clips"] = clips
     os.makedirs(args.out, exist_ok=True)
     out_path = os.path.join(args.out, f"{stem}_{args.view}.json")
     with open(out_path, "w") as fh:

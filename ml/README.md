@@ -24,3 +24,6 @@ GolfDB (annotations + 160x160 clips) goes in `ml/external/golfdb/` and is not co
 - `build_reference.py`: turns one player's pose files into a reference swing at `data/reference/<player>_<view>.json`:
   10 body angles and offsets at each of the 8 swing positions (mean and spread across swings), a time-normalized
   curve per phase for DTW comparison, and tempo (backswing : downswing ratio).
+  It also saves the player's average skeleton through all 8 positions (the pink "pro ghost" in the replay)
+  and each clip's event frames, so the app can play your local copy of the pro's clip in sync with your swing.
+  The clip list holds only file names and frame numbers; GolfDB video is never committed or uploaded.
