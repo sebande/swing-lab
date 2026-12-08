@@ -127,7 +127,7 @@ tbody tr{cursor:pointer}
 <section class="card coach" style="margin-top:14px" aria-label="Coach">
   <div class="bar" style="justify-content:space-between">
     <div class="bar"><h2 style="margin:0">Coach</h2><select id="refSel" aria-label="Golfer to swing like"><option value="">Pick a golfer…</option></select><span class="note" id="coachRef">no reference loaded</span></div>
-    <div class="bar"><span class="match" id="coachMatch" hidden></span><button id="coachVoice">Coach voice</button><select id="voiceSel" aria-label="Coach voice" style="max-width:220px"></select><label class="filebtn">Load reference<input id="refIn" type="file" accept=".json,application/json"></label><button id="coachReset">New session</button></div>
+    <div class="bar"><span class="match" id="coachMatch" hidden></span><button id="coachVoice">Coach voice</button><button id="voiceTest">Test voice</button><select id="voiceSel" aria-label="Coach voice" style="max-width:220px"></select><label class="filebtn">Load reference<input id="refIn" type="file" accept=".json,application/json"></label><button id="coachReset">New session</button></div>
   </div>
   <p class="say" id="coachSay">Make a swing and I'll compare it to the reference, give you one thing to work on, and tell you on the next swing whether you fixed it.</p>
   <div class="bar" id="coachFocus" hidden><span class="note">Working on:</span><b id="coachFocusTxt"></b></div>
@@ -194,21 +194,27 @@ function pickVoice(){const v=engVoices().filter(x=>!(S.badVoices||[]).includes(x
 function fillVoices(){const sel=$('#voiceSel');if(!sel)return;const v=engVoices();const cur=pickVoice();
   sel.innerHTML=v.map(x=>`<option${cur&&x.name===cur.name?' selected':''}>${x.name}</option>`).join('')||'<option>Default voice</option>'}
 try{speechSynthesis.onvoiceschanged=fillVoices}catch{}
-function say(t,coach,retry){try{speechSynthesis.cancel();speechSynthesis.resume();
-  // short pieces with small gaps read more like someone talking than one long run-on line
+// A plain, local voice that reliably plays (Premium/Enhanced/Siri voices are often silent in Chrome).
+function safeVoice(){const v=speechSynthesis.getVoices().filter(x=>/^en/i.test(x.lang)&&!/premium|enhanced|siri|natural|online/i.test(x.name)&&!(S.badVoices||[]).includes(x.name));
+  for(const n of['Samantha','Alex','Daniel','Fred','Google US English','Microsoft David'])for(const x of v)if(x.name.includes(n))return x;return v.find(x=>x.localService)||v[0]||null}
+let sayGen=0,lastSay={};
+function say(t,coach,stage=0){try{const gen=++sayGen;speechSynthesis.cancel();speechSynthesis.resume();
   const parts=coach?t.split(/(?<=[.!?])\s+/):[t];
-  const v=coach&&!retry?pickVoice():null;let started=false,failed=false;
-  // Safety net: some voices (often new Premium ones in Chrome) never make a sound. If nothing starts
-  // within 2.5 s, or the voice errors, mark it bad and say it again with the browser's default voice.
-  const fail=()=>{if(started||failed||retry||!v)return;failed=true;speechSynthesis.cancel();
-    S.badVoices=[...new Set([...(S.badVoices||[]),v.name])];if(S.voiceName===v.name)delete S.voiceName;saveS();fillVoices();
-    status(`The voice "${v.name}" didn't play here, so I switched to a working one. Quitting and reopening the browser can bring it back.`);
-    say(t,coach,true)};
-  parts.forEach((part,i)=>{const u=new SpeechSynthesisUtterance(part);
-    if(coach){if(v)u.voice=v;const old=v&&/grandpa|fred|ralph/i.test(v.name);u.pitch=old?1:(S.voicePitch??.72);u.rate=old?.95:(S.voiceRate??.88)}
-    if(i===0){u.onstart=()=>{started=true};u.onerror=e=>{if(!/interrupted|canceled/.test(e.error))fail()}}
-    speechSynthesis.speak(u)});
-  if(v)setTimeout(fail,2500)}catch{}}
+  const v=!coach?null:stage===0?pickVoice():stage===1?safeVoice():null;let started=false,done=false;
+  lastSay={voice:v?.name||'browser default',stage,result:'waiting'};
+  const fail=why=>{if(started||done||gen!==sayGen)return;done=true;lastSay.result='failed: '+why;speechSynthesis.cancel();
+    if(v&&stage===0){S.badVoices=[...new Set([...(S.badVoices||[]),v.name])];if(S.voiceName===v.name)delete S.voiceName;saveS();fillVoices()}
+    if(stage<2&&coach){status(`Voice "${v?.name||'default'}" didn't play (${why}). Trying another…`);say(t,coach,stage+1)}
+    else status(why==='not-allowed'?'The browser blocked speech until you click the page. Click anywhere once, then press Test voice.':`No voice would play (${why}). Press Test voice and tell Claude what it says.`)};
+  // Chrome drops speech queued right after cancel(), so start a moment later.
+  setTimeout(()=>{if(gen!==sayGen)return;
+    parts.forEach((part,i)=>{const u=new SpeechSynthesisUtterance(part);
+      if(coach){if(v)u.voice=v;const old=v&&/grandpa|fred|ralph/i.test(v.name);u.pitch=old?1:(S.voicePitch??.72);u.rate=old?.95:(S.voiceRate??.88)}
+      if(i===0){u.onstart=()=>{started=true;lastSay.result='played'};u.onerror=e=>{if(!/interrupted|canceled/.test(e.error))fail(e.error)}}
+      speechSynthesis.speak(u)});
+    setTimeout(()=>fail('no sound started'),2500)},60)}catch(e){status('Speech error: '+e.message)}}
+function testVoice(){const n=speechSynthesis.getVoices().length;say("Alright, kid. Can you hear me?",true);
+  setTimeout(()=>status(`Voice test: ${n} voices found · tried "${lastSay.voice}" · ${lastSay.result}${S.badVoices?.length?' · skipped: '+S.badVoices.join(', '):''}`),3400)}
 
 /* ---------- model ---------- */
 let lmk=null,loading=null;
@@ -349,7 +355,11 @@ function detect(fr){
   hist.push(f);while(hist.length&&f.t-hist[0].t>4000)hist.shift();
   const T=median(hist.slice(-45).map(h=>h.T));dbg.hands=(f.h.y-f.sh.y)/T;
   // Arming: both hands held over the head for 0.7 s. Until then nothing counts as a swing.
+  // 5 s lockout after each caught swing: nothing arms or triggers until it passes.
+  if(D.cooldown&&f.t<D.cooldown){chip('idle',`Next swing in ${Math.ceil((D.cooldown-f.t)/1000)} s`);dbg.state='resting after a swing';if(f.h.y-f.sh.y>.25*T)D.needDrop=false;return}
+  if(D.cooldown){D.cooldown=0;chip(D.armed?'ready':'idle',D.armed?READY:'Hands over your head for the next swing')}
   if(!D.armed){
+    if(D.needDrop){if(f.h.y-f.sh.y>.25*T)D.needDrop=false;else{dbg.state='lower your hands, then raise them to arm';return}}
     const lm=fr.lm,up=lm[15].v>.3&&lm[16].v>.3&&lm[15].y<lm[0].y-.05&&lm[16].y<lm[0].y-.05;
     if(up){D.armHold??=f.t;chip('address','Hold it…');if(f.t-D.armHold>700){D.armed=true;D.armX=f.hip.x;D.lastStill=-1e15;D.since=f.t;D.state='watch';chip('ready','Armed: set up and swing');dbg.last='armed by hands-up';
       if(S.coach)say(pick(["Alright. Step up when you're ready.","Okay, I'm watching. Take your time.","Let's see one."]),true)}}
@@ -376,6 +386,7 @@ function detect(fr){
       if(f.t-D.downAt>850){
         const r=analyze(D.peak.t-2800,f.t,D.peak.t);
         D.state='watch';D.since=f.t;chip('ready',READY);
+        if(r.ok){D.cooldown=f.t+5000;D.needDrop=true;if(S.gesture&&mode==='live'){D.armed=false;D.armHold=null}}
         dbg.last=r.ok?`swing caught (tempo ${r.ratio.toFixed(1)}:1)`:'motion ignored: '+r.why;
       }
       break;
@@ -579,6 +590,7 @@ if(/^https?:$/.test(location.protocol))fetch('references/index.json').then(r=>r.
 }).catch(()=>{});
 $('#refIn').onchange=async e=>{const f=e.target.files[0];if(!f)return;e.target.value='';try{setRef(JSON.parse(await f.text()),'loaded')}catch{status('Could not read that reference file.')}};
 fillVoices();$('#voiceSel').onchange=e=>{S.voiceName=e.target.value;S.badVoices=(S.badVoices||[]).filter(n=>n!==S.voiceName);saveS();say(pick(["Alright, kid. Let's see what you've got.","Been teaching this game forty years. Show me a swing."]),true)};
+$('#voiceTest').onclick=testVoice;
 $('#coachVoice').onclick=()=>{S.coach=!S.coach;saveS();syncUI();if(S.coach)say("Alright, kid. I'm watching. Hit one.",true)};
 
 // Same features as build_reference.py, from image landmarks (x scaled by aspect so angles are true).
