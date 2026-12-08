@@ -106,7 +106,7 @@ tbody tr{cursor:pointer}
       <div class="big" id="bigLive" hidden><div class="num" id="bigNum">3.0:1</div><small id="bigSub"></small></div>
     </div>
     <div class="meta"><span id="liveHint">Swings are caught automatically. If one is missed, press Analyze last swing (or the A key) within 5 seconds.</span></div>
-    <div class="bar" style="margin-top:8px"><button id="manBtn" class="primary">Analyze last swing</button><button id="dbgBtn">Debug</button></div>
+    <div class="bar" style="margin-top:8px"><button id="manBtn" class="primary">Analyze last swing</button><button id="armBtn" title="Raise both hands over your head to arm swing detection">Hands-up to arm</button><button id="dbgBtn">Debug</button></div>
     <div id="dbgBox" hidden><canvas id="spark" style="width:100%;height:70px;display:block;margin-top:8px;border:1px solid var(--line);border-radius:8px"></canvas><div class="note" id="dbgTxt"></div><p class="note">Red line: hand height over the last 4 seconds (grey line is shoulder height; up is higher). A swing should show a clear rise and drop.</p></div>
   </section>
 
@@ -166,7 +166,7 @@ const VER='1.2.3', CDN=`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${V
 const GCS='https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task';
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const store={get(k,d){try{const v=localStorage.getItem('swinglab.'+k);return v==null?d:JSON.parse(v)}catch{return d}},set(k,v){try{localStorage.setItem('swinglab.'+k,JSON.stringify(v))}catch{}}};
-const S=Object.assign({view:'face',hand:'R',mirror:true,speak:false,debug:true,coach:true},store.get('settings',{}));
+const S=Object.assign({view:'face',hand:'R',mirror:true,speak:false,debug:true,coach:true,gesture:true},store.get('settings',{}));
 const saveS=()=>store.set('settings',S);
 const status=t=>$('#status').textContent=t;
 
@@ -174,11 +174,12 @@ const status=t=>$('#status').textContent=t;
 function syncUI(){
   $$('[data-view]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.view===S.view));
   $$('[data-hand]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.hand===S.hand));
-  $('#mirBtn').setAttribute('aria-pressed',S.mirror);$('#dbgBtn').setAttribute('aria-pressed',!!S.debug);$("#dbgBox").hidden=!S.debug;$('#spkBtn').setAttribute('aria-pressed',S.speak);$('#coachVoice')?.setAttribute('aria-pressed',S.coach);
+  $('#mirBtn').setAttribute('aria-pressed',S.mirror);$('#armBtn').setAttribute('aria-pressed',!!S.gesture);$('#dbgBtn').setAttribute('aria-pressed',!!S.debug);$("#dbgBox").hidden=!S.debug;$('#spkBtn').setAttribute('aria-pressed',S.speak);$('#coachVoice')?.setAttribute('aria-pressed',S.coach);
   $('#live').classList.toggle('mirror',S.mirror);$('#rep').classList.toggle('mirror',S.mirror);
 }
 $$('[data-view]').forEach(b=>b.onclick=()=>{S.view=b.dataset.view;saveS();syncUI();if(cur)showReport(cur)});
 $$('[data-hand]').forEach(b=>b.onclick=()=>{S.hand=b.dataset.hand;saveS();syncUI();if(cur)showReport(cur)});
+$('#armBtn').onclick=()=>{S.gesture=!S.gesture;saveS();syncUI();if(D){D.armed=!S.gesture;chip(S.gesture?'idle':'ready',S.gesture?ARM_TXT:READY)}};
 $('#dbgBtn').onclick=()=>{S.debug=!S.debug;saveS();syncUI()};
 $('#mirBtn').onclick=()=>{S.mirror=!S.mirror;saveS();syncUI()};
 $('#spkBtn').onclick=()=>{S.speak=!S.speak;saveS();syncUI();if(S.speak)say('Tempo will be spoken after each swing')};
@@ -336,20 +337,35 @@ function feat(fr){
 // Watches for any big up-then-down hand motion, then finds address, top and impact in the buffered frames.
 let D;const hist=[],dbg={pose:'–',hands:null,state:'watch',last:'none yet'};
 const READY='Ready: swing when you like';
-function resetDetector(){D={state:'watch',lost:0,peak:null,since:-1e15};hist.length=0;chip('ready',READY)}
+const ARM_TXT='Raise both hands over your head to start';
+function resetDetector(){D={state:'watch',lost:0,peak:null,since:-1e15,armed:!S.gesture||mode==='file',armHold:null,armX:0,lastStill:-1e15};hist.length=0;chip(D.armed?'ready':'idle',D.armed?READY:ARM_TXT)}
+function disarm(why){if(!S.gesture||mode==='file')return;D.armed=false;D.armHold=null;D.state='watch';chip('idle',ARM_TXT);dbg.last=why}
 function chip(s,t){$('#chip').dataset.s=s;$('#chipTxt').textContent=t}
 const median=a=>{const v=[...a].sort((x,y)=>x-y);return v[v.length>>1]};
 function detect(fr){
   const f=feat(fr);
-  if(!f){D.lost++;dbg.pose='not found';if(D.lost===15)chip('idle','Can\'t see you: get head to hips in frame');return}
-  if(D.lost>=15)chip('ready',READY);D.lost=0;dbg.pose='tracking';
+  if(!f){D.lost++;dbg.pose='not found';if(D.lost===15)chip('idle','Can\'t see you: get head to hips in frame');if(D.lost===45&&D.armed)disarm('you left the frame, disarmed');return}
+  if(D.lost>=15)chip(D.armed?'ready':'idle',D.armed?READY:ARM_TXT);D.lost=0;dbg.pose='tracking';
   hist.push(f);while(hist.length&&f.t-hist[0].t>4000)hist.shift();
   const T=median(hist.slice(-45).map(h=>h.T));dbg.hands=(f.h.y-f.sh.y)/T;
+  // Arming: both hands held over the head for 0.7 s. Until then nothing counts as a swing.
+  if(!D.armed){
+    const lm=fr.lm,up=lm[15].v>.3&&lm[16].v>.3&&lm[15].y<lm[0].y-.05&&lm[16].y<lm[0].y-.05;
+    if(up){D.armHold??=f.t;chip('address','Hold it…');if(f.t-D.armHold>700){D.armed=true;D.armX=f.hip.x;D.lastStill=-1e15;D.since=f.t;D.state='watch';chip('ready','Armed: set up and swing');dbg.last='armed by hands-up';
+      if(S.coach)say(pick(["Alright. Step up when you're ready.","Okay, I'm watching. Take your time.","Let's see one."]),true)}}
+    else{if(D.armHold)chip('idle',ARM_TXT);D.armHold=null}
+    dbg.state='not armed: hands up to start';return}
+  // Still at address: hips and hands quiet for 0.6 s with the hands low. A swing must start soon after this.
+  const q=hist.filter(h=>f.t-h.t<=600);
+  if(q.length>=4){const hx=q.map(h=>h.hip.x),hy=q.map(h=>h.h.y),hX=q.map(h=>h.h.x);
+    const still=Math.max(...hx)-Math.min(...hx)<.06*T&&Math.max(...hy)-Math.min(...hy)<.12*T&&Math.max(...hX)-Math.min(...hX)<.12*T&&f.h.y-f.sh.y>.25*T;
+    if(still){D.lastStill=f.t;D.armX=f.hip.x}}
+  if(D.state==='watch'&&S.gesture&&mode!=='file'&&Math.abs(f.hip.x-D.armX)>1.2*T){disarm('you walked away, disarmed');return}
   const recent=hist.filter(h=>f.t-h.t<=1500&&h.t>=D.since);
   const lowY=Math.max(...recent.map(h=>h.h.y));
   switch(D.state){
     case'watch':
-      if((lowY-f.h.y)/T>.55){D.state='up';D.peak=f;D.trail=f.t-900;chip('swing','Swinging…')}
+      if((lowY-f.h.y)/T>.55&&f.t-D.lastStill<2500){D.state='up';D.peak=f;D.trail=f.t-900;chip('swing','Swinging…')}
       break;
     case'up':
       if(f.h.y<D.peak.h.y)D.peak=f;
@@ -364,7 +380,7 @@ function detect(fr){
       }
       break;
   }
-  dbg.state={watch:'watching',up:'hands rising',down:'finishing'}[D.state];
+  dbg.state={watch:f.t-D.lastStill<2500?'set at address':'watching (settle at address)',up:'hands rising',down:'finishing'}[D.state];
 }
 function analyze(t0,t1,hint){
   const F=ring.filter(f=>f.t>=t0&&f.t<=t1).map(f=>({f,g:feat(f)})).filter(x=>x.g);
@@ -693,7 +709,7 @@ function drawChart(){
 }
 const ro=new ResizeObserver(drawChart);ro.observe(chart);
 syncUI();renderHist();
-window.SwingLab={get model(){return lmk},get clip(){return cur},coachSwing,setRef};
+window.SwingLab={get model(){return lmk},get clip(){return cur},coachSwing,setRef,_detect:fr=>detect(fr),get _D(){return D},_reset:m=>{mode=m;resetDetector()}};
 }
 </script>
 </body>
